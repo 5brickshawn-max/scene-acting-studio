@@ -61,12 +61,38 @@ const FACING_EN: Record<Facing, string> = {
  */
 const HEAD_EN: Record<Facing, string> = {
   ...FACING_EN,
-  front: "toward the viewer, turned or tilted slightly off-axis so the face reads asymmetrical",
+  front: "almost toward the viewer, turned or tilted slightly off the lens axis so the face reads three-dimensional",
 };
 
 /** The same rule as one line for every cast-mode image and video prompt (written without "never"). */
 export const FACE_ANGLE_EN =
-  "Face angle: the head is always turned or tilted at least a little, so the face reads asymmetrical; a look at the viewer comes from that turned head.";
+  "Face angle: the head is always turned or tilted at least a little off the lens axis, so the face reads three-dimensional; a look at the viewer comes from that turned head.";
+/**
+ * 얼굴 비대칭 (2026-11-16): one side of the face leads, never mirror twins — on that side the brow sits
+ * higher, the eye narrows more and the mouth corner lifts, tightens or drags down, on the same side as the
+ * eyes. In the pictures (2026-11-22, the team's example sheets) it goes as far as the emotion asks: anger,
+ * contempt, a sneer or crying make the mouth itself uneven (the upper lip and teeth on one side), calm and
+ * happy faces stay slight with a small head tilt; the jaw stays natural. The video keeps the speech shapes
+ * and jaw centered (lip sync), said positively there with no added prohibition.
+ * From the team's analysis of those sheets (2026-11-22): the two brows go different ways (one lifts, the
+ * other presses), the eyes differ by their lids (never by eyeball size) and both look at one target, the
+ * cheek and jaw on the pulled side react with the mouth, and the tension carries into the neck and
+ * shoulders. The asymmetry lives in the expression muscles; the face structure stays the character's own,
+ * apart from the perspective of a turned head.
+ */
+const FACE_ASYM_EN =
+  "Eyes, brows and mouth: asymmetric, one side leading, as strongly as the emotion asks: the two brows differ in height, slope and break (one lifts, the other presses down); the eyelids open differently (one eye wider, the other narrowed, shaped by the lids, never by eyeball size) with both eyes on the same target; that mouth corner lifts, tightens or drags down with that cheek and the jaw reacting; in anger, contempt, a sneer or crying the mouth itself is uneven too (the upper lip lifts and the teeth show more on that side, or the mouth pulls toward it); calm and happy faces keep it slight, carried by a small head tilt. The tension carries into the neck and shoulders (that shoulder a little higher or drawn in). The asymmetry is in the expression muscles: the face structure and proportions stay the character's own and undistorted (apart from the perspective of a turned head), so the two halves are never a mirror image.";
+/**
+ * Near the front (2026-11-24, the team: "정면이나 정면에 가까운 각도에서는 좌우가 너무 달라서 어색해"): seen from
+ * the front every left-right difference shows in full, so the two sides stay close to even and the expression
+ * reads as one face; the full asymmetry above is for a turned head (3/4, profile), where perspective carries it.
+ */
+const FACE_NEAR_FRONT_EN =
+  "Eyes, brows and mouth: from this near-front angle the two sides stay close to even, one side leading only slightly (one brow a touch higher, one eye a little narrower), the way a real face reads from the front; any left-right difference in the text below is played small, so the face reads as one natural expression, never two halves acting differently. Only a one-sided feeling (contempt, a sneer, doubt) clearly pulls one mouth corner. Both eyes look at the same target, their openness shaped by the lids, never by eyeball size; the face structure and proportions stay the character's own and undistorted.";
+const faceAsymEn = (f: Facing) => (f === "front" ? FACE_NEAR_FRONT_EN : FACE_ASYM_EN);
+/** The same for a frame of several characters, in one line. */
+const FACE_ASYM_GROUP_EN =
+  "Eyes, brows and mouth: one side of each face leads (one brow higher, one eye narrower, that mouth corner pulling), clearly on a turned head and only slightly on a head near the front; both eyes of a character look at the same target, their openness shaped by the lids, and each face keeps its own structure and proportions.";
 
 const GAZE_EN: Record<Gaze, string> = {
   camera: "eyes looking at the viewer",
@@ -109,14 +135,27 @@ const FRAMING_COMPOSITION_EN: Record<Framing, string> = {
 const HEADROOM_EN =
   "Headroom: the top of the hair and any headwear (crown, hat, hood, hair ornaments) is fully inside the image with a clear white margin above it, never cut off at the top edge.";
 const portraitFrameEn = (hands: boolean) =>
-  `Fill the portrait frame at this shot size and never show more of the body than the shot size allows. Wide hair, clothing or shoulders may run past the side edges${
+  // 스와르다 v3 (2026-11-24): two medium-shot pictures ended in a straight cut at the waist with a white band under
+  // it, like the cut-out bust views of the character sheet
+  `Fill the portrait frame at this shot size and never show more of the body than the shot size allows: the image frame itself crops the figure, so the body runs off the bottom edge of the image, with no white band under it and no cut-off edge inside the picture (not a floating cut-out like the inset views of a character sheet). Wide hair, clothing or shoulders may run past the side edges${
     hands ? " (keep the gesturing hands inside the frame)" : ""
   }.`;
 /** Expression images are moments of ONE shot: this is what makes them connect in the video. */
 const ONE_SHOT_IMAGE_EN =
   "This image is one moment of ONE continuous shot with no cuts: every expression image of this character shares the same camera, shot size, character size and position, lighting and white background; only the acting changes.";
 
+const BUST_REACH_EN =
+  "Any reach stays close to the body: elbow bent, the hand in front of the chest inside this bust shot; the shot keeps its size and never widens to fit an arm.";
+/** Carried things follow the gesture: the design may show gear the moment does not use. */
+const PROPS_EN =
+  "Props: only the ones this body language names; the rest of the gear in the character design (a shield, a staff, a bag, a second weapon) is set aside, out of the picture.";
 /** Arm/hand acting line for the image prompt (bust and medium shots only); `text` = English gesture when there is one. */
+const ARMS_AS_WRITTEN_EN =
+  "Each hand is the one named, by its side of the picture (the screen-left hand is on the left of the image, the screen-right hand on the right): the two arms are never swapped or mirrored.";
+/** 칼리엘라 v97 (2026-11-25): the hand on the heart was drawn with its forearm coming from the other side, beside a
+ *  second hand of that side, so it read as a third hand; the video slid it across and merged the two hands */
+const ARM_PATH_EN =
+  "Each hand is joined to its own arm in plain view: its forearm comes in from that arm's own side of the picture (the screen-right hand's from the screen-right elbow, the screen-left hand's from the screen-left elbow) and runs to the wrist; one hand per arm, no extra hand.";
 function bodyLanguageEn(e: Pick<Performance, "emotion" | "gesture">, framing: Framing, text = e.gesture): string {
   if (!showsHands(framing)) return "";
   const where = framing === "bust" ? "near the face, hair or chest so the hands are inside the frame" : "readable across the whole upper body";
@@ -125,7 +164,14 @@ function bodyLanguageEn(e: Pick<Performance, "emotion" | "gesture">, framing: Fr
     : `Body language: choose a natural arm and hand gesture that expresses "${e.emotion || "the emotion"}", ${where}.`;
   return (
     `${gesture} Arms, hands and shoulders act the emotion together with the face — clearly different from a neutral arms-down pose. ` +
-    `Hands drawn clearly with natural anatomy (five fingers, no fused or extra fingers); accessories on the arms and wrists stay as in the design.`
+    // 칼리엘라 2026-11-24: "the screen-right hand" on the chest was drawn as the screen-left hand, the two arms mirrored
+    (text.trim() ? `${ARMS_AS_WRITTEN_EN} ` : "") +
+    `${ARM_PATH_EN} ` +
+    `Hands drawn clearly with natural anatomy (five fingers, no fused or extra fingers); accessories on the arms and wrists (bands, bracers, bracelets) stay as in the design.` +
+    // 에일레스 2026-11-22: the shield on the design's arm came into one expression image of three
+    (text.trim() ? ` ${PROPS_EN}` : "") +
+    // 스와르다 2026-11-23: an arm stretched out in a bust shot turned the picture into a waist-to-hip shot
+    (framing === "bust" ? ` ${BUST_REACH_EN}` : "")
   );
 }
 
@@ -175,6 +221,177 @@ function poseShort(e: Pick<Performance, "direction">): string {
   const d = e.direction;
   const head = [FACING_SHORT[d.facing], d.pitch === "up" ? "chin up" : d.pitch === "down" ? "chin down" : "", d.tilt === "none" ? "" : `tilted screen-${d.tilt}`];
   return `Pose: head ${head.filter(Boolean).join(", ")}; eyes ${GAZE_SHORT[d.gaze]}; body ${FACING_SHORT[d.body]}.`;
+}
+
+/**
+ * Sentences of the design text that set where the head turns or the eyes look ("두 눈 모두 렌즈를 계속 봅니다",
+ * "고개가 화면 왼쪽으로 조금 더 기울어집니다"). In an expression image the direction values set those:
+ * 아스퍄사 (2026-11-22) turned an expression to the front with the eyes to screen right, and the regenerated
+ * picture kept the text's lens look and left turn.
+ */
+const POSE_SENTENCE =
+  /렌즈|시선|바라보|바라봅|쳐다|응시|고개|카메라를\s*(?:보|향)|관객을\s*(?:보|향)|\blens\b|\bgaze|\beyeline|\blooks?\s+(?:at|to|toward|into|down|up|away)\b|\beyes?\s+(?:on|to|toward|stay|rest|drop|lift|slide)|\bhead\s+(?:turn|tilt|tip|sink|drop|lift|rais|bow|nod)/i;
+/** Words of the face itself (lids, brows, mouth, tears …): a sentence with these stays, even when it also names a gaze. */
+const FACE_WORDS =
+  /눈꺼풀|눈썹|눈꼬리|입꼬리|입술|입을|볼이|볼을|이마|미간|콧|좁아|가늘|반쯤|크게\s*뜨|눈물|주름|\blids?\b|\bbrows?\b|\bcheeks?\b|\blips?\b|\bmouth\b|\bforehead\b|\bnarrow|\btears?\b|\bcrease/i;
+export const withoutPose = (text: string) =>
+  clean(text)
+    .split(/(?<=[.!?。])\s+/)
+    .filter((x) => !POSE_SENTENCE.test(x) || FACE_WORDS.test(x))
+    .join(" ");
+
+/**
+ * What a head angle looks like from the camera, for the image models: the features that show from that
+ * angle, not only its name. 아스퍄사 (2026-11-22): with every reference image at three-quarter to
+ * screen-left, "full profile facing screen-right" in the middle of the prompt was ignored twice. Put first as
+ * the main change, with what shows from that angle and that the references are another angle, it turned
+ * the head with both GPT Image 2.5 and Nano Banana 2.1 (the continuity picture still attached).
+ */
+const VIEW_EN: Record<Facing, string> = {
+  front: "the head almost facing the viewer, turned only slightly to one side: both eyes fully visible, the nose near the middle of the face",
+  left_3q:
+    "the head turned three-quarter to screen-left: the nose points toward screen-left, the far eye (screen-left side) narrower and close to the nose line, the far cheek partly hidden",
+  right_3q:
+    "the head turned three-quarter to screen-right: the nose points toward screen-right, the far eye (screen-right side) narrower and close to the nose line, the far cheek partly hidden",
+  left_profile:
+    "the head in full profile facing screen-left: the nose, lips and chin seen as a silhouette pointing toward the left edge of the image, only the near eye visible, the far eye and far cheek hidden behind the nose line, the back of the head and the hair toward screen-right",
+  right_profile:
+    "the head in full profile facing screen-right: the nose, lips and chin seen as a silhouette pointing toward the right edge of the image, only the near eye visible, the far eye and far cheek hidden behind the nose line, the back of the head and the hair toward screen-left",
+};
+
+const MIRROR_EN =
+  "Turn the head, never mirror the picture: anything worn or marked on one side of the character (a side ornament, a hair parting, a single braid, a mark) stays on the character's own same side; when the head turns away from that side, it sits at the far edge of the head, partly hidden.";
+
+/** The head angle, first in an expression image prompt; `anchor` = the continuity picture, named when its angle differs. */
+/** A feature worn or marked on one side of the character, with that side (the character's own). */
+export type OneSided = { text: string; side: "left" | "right"; part: "head" | "arm" | "body" };
+
+/** Where a one-sided feature sits, from the word after its side ("own right wrist", "본인의 왼쪽 손목"). */
+function sidedPart(after: string): OneSided["part"] {
+  // the first body-part word decides ("own left upper arm only" is an arm; 칼리엘라 2026-11-24: "upper" before
+  // "arm" made an armband "on the screen-right side of the head")
+  const at = (re: RegExp) => {
+    const i = after.search(re);
+    return i < 0 ? Infinity : i;
+  };
+  const arm = at(/\b(?:wrists?|(?:upper\s+|fore)?arms?|hands?|fingers?|elbows?|sleeves?|gloves?)\b|손목|위팔|아래팔|팔뚝|팔|손|소매|장갑/i);
+  const body = at(/\b(?:shoulders?|hips?|legs?|thighs?|knees?|ankles?|foot|feet|waist|chest|side of the body)\b|어깨|허리|골반|다리|허벅지|무릎|발|가슴/i);
+  const head = at(/\b(?:temples?|ears?|cheeks?|eyes?|brows?|eyebrows?|hair|braids?|horns?|head|face|forehead|parting|bangs|fringe|lips?|nose|jaw|chin)\b|관자놀이|귀|볼|뺨|눈|눈썹|머리|땋|뿔|얼굴|이마|가르마|앞머리|입|코|턱/i);
+  const first = Math.min(arm, body, head);
+  return first === Infinity || first === head ? "head" : first === arm ? "arm" : "body";
+}
+
+/**
+ * The one-sided features: from the English feature list ("… on her own left temple", 2026-11-24), else from
+ * the Korean "유지할 특징" ("캐릭터 본인의 왼쪽 관자놀이"). At most three.
+ */
+export function oneSidedFeatures(look: string[] | null, locks: string): OneSided[] {
+  const out: OneSided[] = [];
+  for (const item of look ?? []) {
+    const m = item.match(/\bown\s+(left|right)\b(.*)/i);
+    if (m) out.push({ text: item.trim(), side: m[1].toLowerCase() as "left" | "right", part: sidedPart(m[2]) });
+  }
+  if (!out.length)
+    for (const item of locks.split(/\n+|\s+(?=\d+[.)]\s)/)) {
+      const m = item.match(/(?:본인|자신|캐릭터\s*기준)(?:의)?\s*(왼|오른)쪽(.*)/);
+      if (!m) continue;
+      const label = clean(item.replace(/^\s*(?:[-•·*]\s*)?(?:\d+[.)]\s*)?/, "")).split(/[:：]/)[0].trim();
+      const side = m[1] === "왼" ? "left" : "right";
+      if (label) out.push({ text: `${label} (on the character's own ${side} side)`, side, part: sidedPart(m[2]) });
+    }
+  return out.filter((x, i, a) => a.findIndex((y) => y.text === x.text) === i).slice(0, 3);
+}
+
+/**
+ * Where each one-sided feature shows in this picture, said in screen terms (아스퍄사 2026-11-24: "the
+ * character's own left" alone, three times, still came out mirrored — every reference showed the ornament
+ * near and in full, and the turned picture kept it near by flipping the whole image). In the front and 3/4
+ * views a feature on the character's own left is on the screen-right half of the head; only how much of it
+ * shows changes. In profile it is either on the visible side or hidden on the far side.
+ * A feature on an arm or on the body goes by the body's direction and is said as that (스와르다 v3 2026-11-24:
+ * bangles on her own right wrist were called "on the screen-left side of the head").
+ */
+function sideCheckEn(head: Facing, body: Facing, items: OneSided[]): string {
+  return items
+    .map(({ text, side, part }) => {
+      const screen = side === "left" ? "screen-right" : "screen-left";
+      const other = side === "left" ? "screen-left" : "screen-right";
+      if (part !== "head") {
+        const near = body.startsWith(side);
+        const what = part === "arm" ? "the arm" : "the side of the body";
+        const where = body.endsWith("profile")
+          ? near
+            ? `on ${what} nearer the viewer, in view`
+            : `on ${what} farther from the viewer, mostly hidden behind the body`
+          : `on ${what} at the ${screen} shoulder${body === "front" ? "" : near ? ", the one nearer the viewer" : ", the one farther from the viewer"}`;
+        return `SIDE CHECK: ${noEndDot(text)} — in this picture it is ${where}${part === "arm" ? ", and it stays on that arm wherever the hand goes" : ""}${
+          body.endsWith("profile") ? "" : `; on the ${other} one the picture would be a mirror image`
+        }.`;
+      }
+      const f = head;
+      const near = f.startsWith(side);
+      const where =
+        f === "front"
+          ? `on the ${screen} side of the head, in view`
+          : f.endsWith("profile")
+            ? near
+              ? "on the visible side of the head, facing the viewer, in clear view"
+              : "on the far side of the head, hidden from view"
+            : near
+              ? `on the ${screen} side of the head, on the near side, in clear view`
+              : `on the ${screen} side of the head, at its far edge, mostly hidden behind the head and hair (at most a small part shows)`;
+      return `SIDE CHECK: ${noEndDot(text)} — in this picture it is ${where}${
+        f.endsWith("profile") ? "" : `; with it on the ${other} side the picture would be a mirror image`
+      }.`;
+    })
+    .join(" ");
+}
+
+function headAngleEn(e: Pick<Performance, "direction">, anchor?: { facing: Facing; ref: number; no: number }, oneSided: OneSided[] = []): string {
+  const d = e.direction;
+  const profile = d.facing === "left_profile" || d.facing === "right_profile";
+  const gaze = profile && d.gaze === "camera" ? "the visible eye glancing back toward the viewer from the corner of the eye" : GAZE_EN[d.gaze];
+  // which side of the character faces the camera (아스퍄사 2026-11-24: turned to screen-right from 3/4-left
+  // references, the picture came out mirrored, the ornament of her own left temple on the near side)
+  const sideToward = d.facing.startsWith("right") ? "right" : d.facing.startsWith("left") ? "left" : "";
+  const away = sideToward === "right" ? "left" : "right";
+  const sides = sideToward
+    ? `From this angle we see more of the character's own ${sideToward} cheek and ear; the character's own ${away} side turns away, so whatever is worn on the ${away} side of the head sits at the far edge, mostly hidden. `
+    : "";
+  const other =
+    anchor && anchor.facing !== d.facing
+      ? `Image reference ${anchor.ref} (expression ${anchor.no}) shows the head ${FACING_EN[anchor.facing]}; this picture is a different camera angle on the character, so turn the whole head to the angle above. `
+      : "";
+  return (
+    `HEAD ANGLE (the main change in this picture): ${VIEW_EN[d.facing]}; ${PITCH_EN[d.pitch]}${TILT_EN[d.tilt] ? `, ${TILT_EN[d.tilt]}` : ""}; ${gaze}; shoulders/body ${FACING_EN[d.body]}.\n` +
+    (oneSided.length ? `${sideCheckEn(d.facing, d.body, oneSided)}\n` : "") +
+    `${sides}${other}Take only identity, hair, accessories, colors and drawing style from the reference images, never their head angle; this angle holds over any head or eye direction in the text.\n` +
+    // 아스파샤 (2026-11-22): turned to screen-right from a 3/4-left reference, the picture came out mirrored,
+    // the one-sided headband ornament on the wrong side of the head
+    MIRROR_EN
+  );
+}
+
+/**
+ * The expression for an image: the face texts and the notes. When the team set the direction by hand, the
+ * text's own head and gaze sentences may be from before the change, so those are left out (the direction
+ * values say it); an AI-designed direction was written together with its text.
+ */
+function expressionImageEn(e: Pick<Expression, "emotion" | "intensity" | "brows" | "eyes" | "mouth" | "notes" | "directionStatus">, face?: string): string {
+  const fit = (t: string) => (e.directionStatus === "manual" ? withoutPose(t) : clean(t));
+  const part = (label: string, t: string) => {
+    const kept = fit(t);
+    return kept && `${label}: ${sentence(noEndDot(kept))}`;
+  };
+  const kept = face === undefined ? "" : fit(face);
+  return clean(
+    (face === undefined
+      ? [`${INTENSITY_EN[e.intensity]} ${e.emotion}.`, part("Brows", e.brows), part("Eyes", e.eyes), part("Mouth", e.mouth), fit(e.notes)]
+      : [`${INTENSITY_EN[e.intensity]} ${e.emotion}.`, kept && sentence(kept)]
+    )
+      .filter(Boolean)
+      .join(" "),
+  );
 }
 
 export type ReferenceSlot = { role: string; assetId: string; why: string; characterId?: string };
@@ -361,6 +578,8 @@ export function buildExpressionHandoffs(data: ProjectData, fixes: Record<string,
   // 영어 정리: short English for the parts that still match the design (the Korean is used otherwise)
   const en = freshEnglish(data);
   const style = studioStyle(en.style ?? clean(data.style), data.dimension);
+  // features on one side of a character: where they show is said for each picture's angle (Facial Acting Studio 2026-11-24)
+  const oneSidedOf = new Map(data.cast.map((c) => [c.id, oneSidedFeatures(en.cast.get(c.id)?.look ?? null, [c.locks, c.appearance, c.outfit].join("\n"))]));
   return data.expressions.map((e, i) => {
     const eb = en.beats.get(e.id);
     const actor = beatActor(data, e);
@@ -381,9 +600,7 @@ export function buildExpressionHandoffs(data: ProjectData, fixes: Record<string,
         assetId: anchor!.imageAssetId!,
         why: `연결 기준: ${anchorNo}번 표정 그림 (같은 쇼트의 다른 순간)`,
       });
-    const expression = eb
-      ? `${INTENSITY_EN[e.intensity]} ${eb.emotion}. ${sentence(eb.face)} ${directionEn(e)}`
-      : expressionLine(e, i, "en").replace(/^Panel \d+: /, "");
+    const expression = eb ? expressionImageEn({ ...e, emotion: eb.emotion }, eb.face) : expressionImageEn(e);
     const refSheet =
       usesRef &&
       `Image reference ${refIndex} is a grid of ${s.refColumns}x${s.refRows} expression panels drawn in another style. Use ONLY panel ${e.panel} (counting left to right, top to bottom) as a guide for ${
@@ -392,23 +609,31 @@ export function buildExpressionHandoffs(data: ProjectData, fixes: Record<string,
     const styleLine = style && `Art style: ${style.replace(/[.。]+$/, "")}. Keep this ${dimensionEn(data)} animation style${multi ? " for every character" : ""}; never photorealistic.`;
 
     if (!multi) {
+      // a panel whose pose is followed sets the head itself: no second, conflicting angle
+      const posed = usesRef && s.transfer === "expression_and_pose";
       const prompt = [
+        // the head angle first (Facial Acting Studio 2026-11-22: in the middle it lost to the reference images' angle)
+        !posed &&
+          headAngleEn(e, usesAnchor ? { facing: anchor!.direction.facing, ref: references.length, no: anchorNo } : undefined, oneSidedOf.get(actor.id) ?? []),
         `Single character illustration of ONE character, portrait ${aspect}, ${FRAMING_IMAGE_EN[framing]}. Eye-level camera, plain white background. Not a sheet, not multiple panels, no other characters.`,
         ONE_SHOT_IMAGE_EN,
         `Composition: ${FRAMING_COMPOSITION_EN[framing]}.`,
+        FACE_ANGLE_EN,
+        faceAsymEn(e.direction.facing),
         HEADROOM_EN,
         portraitFrameEn(hands),
         usesAnchor &&
-          `Image reference ${references.length} is another moment of this SAME shot (expression ${anchorNo}): match its camera distance, framing, head size and position, body placement and stance, lighting and line quality exactly; change only the facial acting, head direction${
-            hands ? ", arms and hands" : ""
-          } as described below. Do not copy its expression${hands ? " or gesture" : ""}.`,
+          // its head angle and gaze are another moment's
+          `Image reference ${references.length} is another moment of this SAME shot (expression ${anchorNo}): match its camera distance, framing, head size and position, where the body sits in the frame, lighting and line quality exactly. Do not copy its head angle, gaze${
+            hands ? ", expression or gesture" : " or expression"
+          }: this moment's are set in this prompt.`,
+        // the acting comes before the identity and costume, so a long costume text never pushes the face to the end
+        refSheet,
+        `Expression: ${expression}`,
+        bodyLanguageEn(e, framing, eb ? eb.body : e.gesture),
         ...castIdentityEn(data, references, en),
         ...castLookEn(data, en, { appearance: true, outfit: true }),
         styleLine,
-        refSheet,
-        `Expression: ${expression}`,
-        FACE_ANGLE_EN,
-        bodyLanguageEn(e, framing, eb ? eb.body : e.gesture),
         s.instruction && `Additional direction: ${clean(s.instruction)}`,
         `Keep exactly the same shot size, head size and position, and white background as the other expression images of this character so they work as a matching set; only the face, head direction${
           hands ? ", arms and hands" : ""
@@ -447,8 +672,19 @@ export function buildExpressionHandoffs(data: ProjectData, fixes: Record<string,
       refSheet,
       `Acting in this moment — every character at once (the listeners keep their mouths closed unless their line says otherwise):`,
       ...lines,
+      // where each character's one-sided features show from their own angle in this frame
+      ...performancesOf(data, e).flatMap((p) => {
+        const items = (oneSidedOf.get(p.characterId) ?? []).slice(0, 2);
+        return items.length ? [`${castName(data, p.characterId)} — ${sideCheckEn(p.direction.facing, p.direction.body, items)}`] : [];
+      }),
+      `Each head is turned to its own angle above, whatever angle the reference images show. ${MIRROR_EN}`,
       FACE_ANGLE_EN.replace("the head is", "every head is").replace("so the face reads", "so each face reads"),
-      hands && `Arms, hands and shoulders act together with each face; hands drawn clearly with natural anatomy (five fingers, no fused or extra fingers).`,
+      FACE_ASYM_GROUP_EN,
+      hands &&
+        `Arms, hands and shoulders act together with each face; hands drawn clearly with natural anatomy (five fingers, no fused or extra fingers). ${ARMS_AS_WRITTEN_EN} ${ARM_PATH_EN}${
+          framing === "bust" ? ` ${BUST_REACH_EN}` : ""
+        }`,
+      `The image frame itself crops the figures at this shot size: the bodies run off the bottom edge of the image, with no white band under them and no cut-off edge inside the picture.`,
       s.instruction && `Additional direction: ${clean(s.instruction)}`,
       `Keep exactly the same camera, character positions and sizes, and white background as the other frames of this scene so they work as a matching set; only the faces, head directions${
         hands ? ", arms and hands" : ""
@@ -761,11 +997,66 @@ const BUDGETS: Budget[] = [
   { face: 0, gesture: 60, note: 0, transition: 70, delivery: 50, style: 80, voice: 80, features: 4, enPose: false, enBody: true, principles: 1 },
   { face: 0, gesture: 0, note: 0, transition: 60, delivery: 40, style: 50, voice: 50, features: 3, enPose: false, enBody: false, principles: 0 },
 ];
+/**
+ * The same ladder for the acting written as states: the listed features go first (the pictures show them), then
+ * the weight sentence and the listeners' poses, the eyeline last. THE SCENE, the arc and the beats always stay.
+ */
+type ActBudget = Budget & { enWeight: boolean; enEyeline: boolean; enSummary: boolean };
+const ACT_BUDGETS: ActBudget[] = [
+  { ...BUDGETS[0], enWeight: true, enEyeline: true, enSummary: true },
+  { ...BUDGETS[1], enWeight: true, enEyeline: true, enSummary: false },
+  { ...BUDGETS[2], features: 4, enWeight: true, enEyeline: true, enSummary: false },
+  { ...BUDGETS[3], features: 3, enWeight: false, enEyeline: true, enSummary: false },
+  { ...BUDGETS[3], features: 2, enWeight: false, enEyeline: false, enSummary: false },
+];
 /** Room the studio block takes beyond its earlier ~700 characters (added to the length target). */
 const constraintsExtra = (constraints: string) => Math.max(0, constraints.length - 700) + 150;
 
 /** Video models follow prompts up to roughly this length well (constraints included); longer ones get diluted. */
 export const VIDEO_PROMPT_TARGET = 3500;
+/**
+ * With the acting written as states (영어 정리's acting part, from Facial Acting Studio 2026-11-25): the director's
+ * notes, a state and an ordered action per beat. The facial app's target for the same prompt is 7,100 with its
+ * 500-character constraints; the studio block here is counted apart (constraintsExtra).
+ */
+export const VIDEO_PROMPT_TARGET_ACTING = 6600;
+/** Added to that target for each beat past three, each beat's face line, each beat that names the speed of its change, each beat without a picture. */
+export const EXTRA_PER_BEAT = 350;
+export const FACE_LINE_ROOM = 180;
+export const CHANGE_ROOM = 230;
+export const NO_PICTURE_ROOM = 420;
+/** Added once for a scene of several characters written as states: who speaks, and everyone staying live. */
+export const GROUP_NOTES_ROOM = 500;
+/**
+ * The two speeds of a change of expression (Facial Acting Studio 2026-11-24: a change at a medium speed keeps
+ * morphing the face; either very slow, or a snap led by a breath and a blink with the head keeping its angle).
+ * Each speed is described once, in the continuity note; a beat carries only a short mark.
+ */
+export const CHANGE_DEF_EN = {
+  slow: "SLOW CHANGE: about two seconds, eyes first, then brows and lids, then mouth, stepping through in-between poses into the next expression.",
+  snap: "SNAP CHANGE: a breath in and a blink, then the face changes in a few frames, the head keeping its angle or going straight to a new one in one small move, as the beat says, while the shoulders, torso and arms act the change at full size; accessories and hair ends sway once and rest.",
+} as const;
+export const CHANGE_EN = {
+  slow: "SLOW CHANGE.",
+  snap: "SNAP CHANGE, the head keeping its angle.",
+  snapTurn: "SNAP CHANGE, the head straight to its new angle.",
+} as const;
+/** Said in the director's notes, whatever the constraints block holds (Facial Acting Studio 2026-11-23/24). */
+export const BREATH_BLINK_EN =
+  "BREATH, BLINKS AND EYES, the whole time: chest and shoulders rise and fall with each breath, a breath in before each line; natural blinks every few seconds; the eyes often move on their own while the head stays still, and the gaze wavers when the feeling does. Eyes and head move unevenly, like a person: each look or turn lands somewhere new, in its own time; one that comes back settles at a different height or tilt than where it left.";
+/** After the features to keep, when one of them is one-sided. */
+const SAME_SIDE_EN = "A feature on one side stays on the character's own same side at every head angle.";
+const FACE_ASYM_VIDEO_EN =
+  "one side of the face leading slightly (one brow higher, one eye narrower; clearer only in a turned head or a one-sided feeling like a sneer; speech shapes and jaw centered)";
+/** A beat that looks into the lens names its head angle next to its expression target (one character). */
+const LENS_HEAD: Record<Exclude<Facing, "front">, string> = {
+  left_profile: "head in profile to screen-left",
+  left_3q: "head three-quarter to screen-left",
+  right_3q: "head three-quarter to screen-right",
+  right_profile: "head in profile to screen-right",
+};
+const lensHead = (d: Performance["direction"]) => (d.gaze === "camera" && d.facing !== "front" ? ` (${LENS_HEAD[d.facing]}, eyes on the lens)` : "");
+const upperFirst = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 /** With 영어 정리 the beats carry real acting in short English, worth a little more room. */
 export const VIDEO_PROMPT_TARGET_EN = 5000;
 /** Extra room for each character after the first (cast line, voice, their acting in every beat). */
@@ -958,11 +1249,40 @@ export function buildVideoHandoff(
             body: hands ? reconcile(b.body, "motion", `${i + 1}번 표정 팔·손 동작 (영어)`, adjustments) : "",
             transition: reconcile(b.transition, "motion", `${i + 1}번 표정 다음 표정으로 (영어)`, adjustments),
             delivery: reconcile(b.delivery, "voice", `${i + 1}번 표정 대사 말투 (영어)`, adjustments),
+            mood: b.mood ?? "",
+            signs: reconcile(b.signs ?? "", "face", `${i + 1}번 표정 상태의 표시 (영어)`, adjustments),
+            facework: reconcile(b.facework ?? "", "face", `${i + 1}번 구간 얼굴 근육 (영어)`, adjustments),
+            change: b.change ?? "",
+            trigger: reconcile(b.trigger ?? "", "motion", `${i + 1}번 표정 다음 상태로 가는 계기 (영어)`, adjustments),
+            action: reconcile(b.action ?? "", "motion", `${i + 1}번 구간 연기 (영어)`, adjustments),
+            hold: reconcile(b.hold ?? "", "motion", `${i + 1}번 구간 무빙 홀드 (영어)`, adjustments),
+            result: reconcile(b.result ?? "", "motion", `${i + 1}번 구간 끝 자세 (영어)`, adjustments),
           },
         ] as const,
       ];
     }),
   );
+  // The performance as a whole (scene, eyeline, first frame, weight), when it matches the design.
+  const acting = en.acting
+    ? {
+        scene: reconcile(en.acting.scene, "motion", "장면 (영어)", adjustments),
+        eyeline: reconcile(en.acting.eyeline, "face", "시선 (영어)", adjustments),
+        frameZero: reconcile(en.acting.frameZero, "motion", "첫 프레임 (영어)", adjustments),
+        weight: reconcile(en.acting.weight, "motion", "몸의 무게 (영어)", adjustments),
+        heavy: reconcile(en.acting.heavy, "motion", "무거운 것 (영어)", adjustments),
+        light: reconcile(en.acting.light, "motion", "가벼운 것 (영어)", adjustments),
+      }
+    : null;
+  // Acting written as states (Facial Acting Studio's acting sheet): every beat has its state and its ordered
+  // action, written together with the current whole-performance part (so never from an older instruction).
+  const asStates =
+    Boolean(acting) &&
+    data.acting.segments.length > 0 &&
+    data.acting.segments.every((x) => Boolean(enBeats.get(x.expressionId)?.action && enBeats.get(x.expressionId)?.mood));
+  // beats that name the speed of their change (slow / snap); the first beat of the video has none
+  const changeOf = (k: number) => (asStates && k > 0 ? enBeats.get(data.acting.segments[k].expressionId)?.change || "" : "");
+  const changes = data.acting.segments.filter((_, k) => changeOf(k)).length;
+  const usesSpeed = (v: "slow" | "snap") => data.acting.segments.some((_, k) => changeOf(k) === v);
   const fixedExpr = new Map(
     data.expressions
       .map((e, i) => [e, i] as const)
@@ -1059,6 +1379,42 @@ export function buildVideoHandoff(
     realBackground && `그림체: 인물은 ${dimensionEn(data)} 애니메이션 그대로, 배경만 추가 연출의 실사 스타일을 따름 (앱의 ‘never photorealistic’은 인물에만 적용)`,
   ].filter((x): x is string => Boolean(x));
 
+  /** The direction of a character in the beat `k` of the timeline (the lead's, or their reaction's). */
+  const directionAt = (k: number, characterId: string) => {
+    const e = byId.get(data.acting.segments[k]?.expressionId ?? "")?.e;
+    return e ? performancesOf(data, e).find((p) => p.characterId === characterId)?.direction : undefined;
+  };
+  /** Whether the lead of beat `k` keeps the head direction (face side, chin height, tilt) they had in the beat before. */
+  const sameHead = (k: number) => {
+    const e = byId.get(data.acting.segments[k]?.expressionId ?? "")?.e;
+    if (!e) return false;
+    const a = directionAt(k - 1, beatActor(data, e).id);
+    const b = e.direction;
+    return Boolean(a && a.facing === b.facing && a.pitch === b.pitch && a.tilt === b.tilt);
+  };
+  /**
+   * A beat whose expression has no picture says in words what the picture would have shown: the look of the face
+   * and where the head, eyes and body point (Facial Acting Studio 2026-11-25, 스와르다 v33: beats without a picture
+   * carried no head direction, the head turned on past the front and the face came out mirrored). A near-front
+   * head keeps a little of the side that character was turned to in the nearest beat before it (else after it).
+   */
+  const frontSide = (k: number, characterId: string): "left" | "right" | null => {
+    const side = (f?: Facing) => (f && f !== "front" ? (f.startsWith("left") ? "left" : "right") : null);
+    for (let i = k - 1; i >= 0; i--) if (side(directionAt(i, characterId)?.facing)) return side(directionAt(i, characterId)?.facing);
+    for (let i = k + 1; i < data.acting.segments.length; i++) if (side(directionAt(i, characterId)?.facing)) return side(directionAt(i, characterId)?.facing);
+    return null;
+  };
+  const textTarget = (e: Expression, k: number, face: string) => {
+    const d = e.direction;
+    const side = frontSide(k, beatActor(data, e).id);
+    const head = [
+      d.facing !== "front" ? FACING_EN[d.facing] : side ? `almost facing the viewer, a little toward screen-${side}` : "almost facing the viewer, turned slightly to one side",
+      d.pitch === "level" ? "" : PITCH_EN[d.pitch],
+      d.tilt === "none" ? "" : `tilted toward screen-${d.tilt}`,
+    ].filter(Boolean);
+    return `${multi ? "Frame" : "Expression"} from this text (the text is this beat's reference): ${face ? `${sentence(noEndDot(face))} ` : ""}Head ${head.join(", ")}; ${GAZE_EN[d.gaze]}; body ${FACING_EN[d.body]}.`;
+  };
+
   /** `fixed` = the texts for the model (English where fresh, reconciled); otherwise the team's original wording (for the summary). */
   const beatsWith = (L: Budget | Limits, fixed = true) =>
     data.acting.segments.map((seg, k) => {
@@ -1090,6 +1446,28 @@ export function buildVideoHandoff(
           : multi
             ? `${who} says exactly (${lang}): "${text}"`
             : `Say exactly (${lang}): "${text}"`;
+      if (eb && original && asStates) {
+        // the acting sheet's beat: time and state, the speed of the change, the ordered action, the peak's moving
+        // hold, the end pose; then the face part by part, the picture (or its words), everyone else, the line
+        const span = `${fmtSec(seg.start)}–${fmtSec(seg.end)}s`;
+        return [
+          `${span}, ${eb.mood}${who ? ` — ${who}` : ""}: ${[
+            k > 0 && eb.change && (eb.change === "snap" && !sameHead(k) ? CHANGE_EN.snapTurn : CHANGE_EN[eb.change]),
+            sentence(noEndDot(eb.action)),
+            eb.hold && `A moving hold: ${sentence(noEndDot(eb.hold))}`,
+            last && eb.result && `Result pose: ${sentence(noEndDot(eb.result))}`,
+          ]
+            .filter(Boolean)
+            .join(" ")}`,
+          eb.facework && `Face: ${sentence(noEndDot(eb.facework))}`,
+          n ? `${multi ? "Frame" : "Expression"} target: ${n}${multi ? "" : lensHead(original.direction)}.` : textTarget(original, k, eb.face),
+          principleLine(original, "principles" in L ? L.principles : 2),
+          ...reactionLines(L),
+          l?.line ? `${says(l.line)}${eb.delivery ? ` — ${eb.delivery}` : ""}` : "Wordless beat: acting in full; only breath and natural sounds are heard.",
+        ]
+          .filter(Boolean)
+          .join("\n");
+      }
       if (eb && original) {
         // short English: face, hands, the checked direction, then the move into the next expression
         const B = "enPose" in L ? L : BUDGETS[0];
@@ -1150,17 +1528,58 @@ export function buildVideoHandoff(
     }).filter(Boolean);
   };
   const styleText = studioStyle(en.style ?? data.style, data.dimension);
+  // lines both forms of the prompt share (the reference list, the style, who speaks, the voices)
+  const refListEn =
+    refs.length
+    ? [
+        `Reference images (upload in this order):`,
+        ...refs.map((r, i) => {
+          if (r.role === "identity")
+            return multi
+              ? `${i + 1}. scene reference drawing of the whole cast — ${data.cast.map((c) => spotEn(data, c, en)).join("; ")}; use it for identity and relative sizes only`
+              : `${i + 1}. character design — may show several views of the same character; use it for identity only`;
+          if (r.parts)
+            return `${i + 1}. ${multi ? "frames" : "expressions"} ${r.parts.map((p) => numberOf(p.expressionId)).join(", ")} side by side, left to right — consecutive ${multi ? "approved scene frames" : "approved expression targets"}`;
+          const eb = r.expressionId ? enBeats.get(r.expressionId) : undefined;
+          const label = multi ? "approved scene frame" : "approved expression target";
+          return `${i + 1}. ${eb ? `${multi ? "frame" : "expression"} ${numberOf(r.expressionId!)} (${multi ? `${nameOf(r.expressionId!)}: ` : ""}${eb.emotion}) — ${label}` : r.label}`;
+        }),
+      ].join("\n")
+    : `Use the start frame as the exact ${multi ? "design of every character, their positions and the first poses" : "character design and the first pose"}.${
+        endFrame
+          ? " The shot ends exactly on the end frame (its framing, pose and expression): move the camera and the acting continuously from the start frame to the end frame."
+          : ""
+      }`;
+  const refMomentsEn =
+    refs.some((r) => r.role === "expression") &&
+    (multi
+      ? `Frame references are successive moments of this same shot of the whole cast.${refs.some((r) => r.parts) ? " A reference with frames side by side holds consecutive moments, played one after another in full frame." : ""} Do not render a grid or split screen; never duplicate a character.`
+      : refs.length > 1 && `Expression references are successive moments of this same shot for the same character.${refs.some((r) => r.parts) ? " A reference with frames side by side holds consecutive moments, played one after another in full frame." : ""} Do not render a grid, split screen or multiple faces.`);
+  const styleLineEn = (B: Budget) =>
+    styleText.trim() &&
+    `Art style: ${((s) => (s ? `${sentence(s)} ` : ""))(en.style ? clip(studioStyle(en.style, data.dimension), Math.max(B.style, 160)) : clip(studioStyle(data.style, data.dimension), B.style))}${
+      realBackground
+        ? `Keep the character in this ${dimensionEn(data)} animation style (never photorealistic); only the background follows the DIRECTOR'S DIRECTION.`
+        : `Stay in this ${dimensionEn(data)} animation style; never photorealistic.`
+    }${keepPainted(styleText, data.dimension)}`;
+  const dialogueRuleEn =
+    multi &&
+    `Dialogue: only the character named for a line speaks it, with their own voice and lip movement; while one character speaks the others keep their mouths closed and listen (reacting with eyes, brows, breath and small head moves). Lines never overlap unless a beat says so.${
+      data.dialogue.lines.some((l) => l.line.trim() && isVoiceOver(l)) ? " Lines marked voice-over are heard over the picture; nobody lip-syncs them." : ""
+    } A character a beat describes as silently mouthing words moves their lips without sound.`;
+  const voicesEn = (B: Budget) =>
+    voices.length &&
+    (multi
+      ? `Voices (each character keeps their own voice): ${voices
+          .map((v) => `${castName(data, v.id)} — ${noEndDot(clip(v.text, v.fresh ? Math.max(B.voice, 160) : B.voice) || clean(v.text).slice(0, 60))}`)
+          .join("; ")}. Speak only the exact dialogue below; never read direction text aloud.`
+      : `Voice: ${((s) => (s ? `${sentence(s)} ` : ""))(clip(voices[0].text, voices[0].fresh ? Math.max(B.voice, 160) : B.voice))}Speak only the exact dialogue below; never read direction text aloud.`);
   const headerWith = (B: Budget) =>
     [
       `ONE single continuous shot with no cuts: a ${data.acting.duration}-second ${multi ? `${data.cast.length}-character scene` : "character acting shot"}, ${data.video.aspectRatio}. Every beat below is a moment of this same shot; never cut away or change the shot.`,
       multi && `Cast (exactly these ${data.cast.length} characters, always in these screen positions; nobody else): ${blockingEn(data)}.`,
       lookFor(B).length && `Keep visible${multi ? " — " : ": "}${lookFor(B).join(multi ? " | " : "; ")}.`,
-      styleText.trim() &&
-        `Art style: ${((s) => (s ? `${sentence(s)} ` : ""))(en.style ? clip(studioStyle(en.style, data.dimension), Math.max(B.style, 160)) : clip(studioStyle(data.style, data.dimension), B.style))}${
-          realBackground
-            ? `Keep the character in this ${dimensionEn(data)} animation style (never photorealistic); only the background follows the DIRECTOR'S DIRECTION.`
-            : `Stay in this ${dimensionEn(data)} animation style; never photorealistic.`
-        }${keepPainted(styleText, data.dimension)}`,
+      styleLineEn(B),
       multi
         ? `Match the reference images exactly: every character keeps their own face, hair, colors, costume and the shared drawing style; never swap or blend features between characters. Each character's face shape, eye shape and size, nose, hairline and body proportions stay identical in every beat; only the expression muscles (brows, eyelids, mouth) and the poses change.`
         : `Match the reference images exactly: same face, hair, colors, costume and drawing style. Only one character appears. The face shape, eye shape and size, nose, hairline and body proportions stay identical in every beat; only the expression muscles (brows, eyelids, mouth) and the pose change.`,
@@ -1174,42 +1593,12 @@ export function buildVideoHandoff(
       `${background ? "Background as in the DIRECTOR'S DIRECTION below" : "White background"}, ${cameraMove ? `starting at ${FRAMING_VIDEO_EN[framing]}` : FRAMING_VIDEO_EN[framing]}${
         angle ? "" : ", eye-level"
       }${vertical ? ", composed for a vertical frame" : ""}. ${camera} No extra characters, text or subtitles.`,
-      multi &&
-        `Dialogue: only the character named for a line speaks it, with their own voice and lip movement; while one character speaks the others keep their mouths closed and listen (reacting with eyes, brows, breath and small head moves). Lines never overlap unless a beat says so.${
-          data.dialogue.lines.some((l) => l.line.trim() && isVoiceOver(l)) ? " Lines marked voice-over are heard over the picture; nobody lip-syncs them." : ""
-        } A character a beat describes as silently mouthing words moves their lips without sound.`,
+      dialogueRuleEn,
       hands &&
         `Arms and hands act together with the face, stepping through in-between poses from one expression reference's gesture to the next (never jumping straight to the next pose); hands always correctly drawn.`,
-      refs.length
-        ? [
-            `Reference images (upload in this order):`,
-            ...refs.map((r, i) => {
-              if (r.role === "identity")
-                return multi
-                  ? `${i + 1}. scene reference drawing of the whole cast — ${data.cast.map((c) => spotEn(data, c, en)).join("; ")}; use it for identity and relative sizes only`
-                  : `${i + 1}. character design — may show several views of the same character; use it for identity only`;
-              if (r.parts)
-                return `${i + 1}. ${multi ? "frames" : "expressions"} ${r.parts.map((p) => numberOf(p.expressionId)).join(", ")} side by side, left to right — consecutive ${multi ? "approved scene frames" : "approved expression targets"}`;
-              const eb = r.expressionId ? enBeats.get(r.expressionId) : undefined;
-              const label = multi ? "approved scene frame" : "approved expression target";
-              return `${i + 1}. ${eb ? `${multi ? "frame" : "expression"} ${numberOf(r.expressionId!)} (${multi ? `${nameOf(r.expressionId!)}: ` : ""}${eb.emotion}) — ${label}` : r.label}`;
-            }),
-          ].join("\n")
-        : `Use the start frame as the exact ${multi ? "design of every character, their positions and the first poses" : "character design and the first pose"}.${
-            endFrame
-              ? " The shot ends exactly on the end frame (its framing, pose and expression): move the camera and the acting continuously from the start frame to the end frame."
-              : ""
-          }`,
-      refs.some((r) => r.role === "expression") &&
-        (multi
-          ? `Frame references are successive moments of this same shot of the whole cast.${refs.some((r) => r.parts) ? " A reference with frames side by side holds consecutive moments, played one after another in full frame." : ""} Do not render a grid or split screen; never duplicate a character.`
-          : refs.length > 1 && `Expression references are successive moments of this same shot for the same character.${refs.some((r) => r.parts) ? " A reference with frames side by side holds consecutive moments, played one after another in full frame." : ""} Do not render a grid, split screen or multiple faces.`),
-      voices.length &&
-        (multi
-          ? `Voices (each character keeps their own voice): ${voices
-              .map((v) => `${castName(data, v.id)} — ${noEndDot(clip(v.text, v.fresh ? Math.max(B.voice, 160) : B.voice) || clean(v.text).slice(0, 60))}`)
-              .join("; ")}. Speak only the exact dialogue below; never read direction text aloud.`
-          : `Voice: ${((s) => (s ? `${sentence(s)} ` : ""))(clip(voices[0].text, voices[0].fresh ? Math.max(B.voice, 160) : B.voice))}Speak only the exact dialogue below; never read direction text aloud.`),
+      refListEn,
+      refMomentsEn,
+      voicesEn(B),
       lang === "Old English" && OLD_ENGLISH_HINT,
       arcLine(en.arc),
       ACTING_EN,
@@ -1225,16 +1614,193 @@ export function buildVideoHandoff(
     : "";
   const constraints = constraintsFor(rig, data.video.weight, data.video.cadence, data.dimension);
   const assemble = (B: Budget) => [headerWith(B), beatsWith(B).join("\n\n"), directorBlock, constraints].filter(Boolean).join("\n\n");
+
+  // ── The acting written as states (Facial Acting Studio's prompt, 2026-11-25): header → director's notes →
+  //    shot → who speaks and the voices → first frame and beats → the director's own words → studio constraints ──
+  const isSided = (x: string) => /\bown\s+(?:left|right)\b/i.test(x);
+  const sidedFirst = (items: string[]) => [...items.filter(isSided), ...items.filter((x) => !isSided(x))];
+  // the features to keep, one-sided ones first so a short list never loses them
+  const keepVisibleWith = (B: ActBudget) => {
+    const per = multi ? Math.max(2, B.features - data.cast.length + 1) : B.features;
+    let sided = false;
+    const lines = data.cast
+      .map((c) => {
+        const f = en.cast.get(c.id);
+        const who = multi ? `${castName(data, c.id)}: ` : "";
+        if (f?.look) {
+          const items = sidedFirst(f.look).slice(0, per);
+          sided ||= items.some(isSided);
+          return items.length ? `${who}${items.join("; ")}` : "";
+        }
+        const locks = shortLocks(c.locks, per);
+        if (locks.length) return `${who}${locks.join(", ")}`;
+        const look = clip(c.appearance, 200);
+        return look ? `${who}${noEndDot(look)}` : "";
+      })
+      .filter(Boolean);
+    return lines.length ? `Keep visible${multi ? " — " : ": "}${lines.join(multi ? " | " : "; ")}.${sided ? ` ${SAME_SIDE_EN}` : ""}` : "";
+  };
+  // the emotion is the protagonist: the states in order, a trigger for every change
+  const arcStates = () =>
+    `THE EMOTIONAL ARC: THIS IS THE WHOLE POINT. A LIVE, CHANGING performance, ${multi ? "every face" : "the face"} alive in every moment, and every change has a trigger: ${data.acting.segments
+      .map((seg, k, segs) => {
+        const eb = enBeats.get(seg.expressionId)!;
+        const next = k < segs.length - 1 ? (eb.trigger ? ` → ${noEndDot(eb.trigger)} →` : " →") : "";
+        return `${eb.mood}${multi ? ` (${nameOf(seg.expressionId)})` : ""}${next}`;
+      })
+      .join(" ")}. Play the transitions.`;
+  const faceBodyWith = (B: ActBudget) =>
+    [
+      // the head and hair stay calm against morphing; the size of the acting is the body's
+      "FACE AND BODY: big, clear character acting, broad enough to read at a glance: a calm head and hair, the size carried by the shoulders, torso and arms, one sizable body action in every beat.",
+      keepVisibleWith(B),
+      multi
+        ? "Each character's face shape, eye shape, nose, hairline and body proportions stay identical in every beat, each character keeping their own features; only the expression muscles (brows, eyelids, mouth) and the poses change. The eyes stay a natural, moderate size."
+        : "The face shape, eye shape, nose, hairline and body proportions stay identical in every beat; only the expression muscles (brows, eyelids, mouth) and the pose change. The eyes stay a natural, moderate size.",
+      `Forehead and brows always active and matched to each state, ${FACE_ASYM_VIDEO_EN}, the whole face and the eyes alive.`,
+      "ORDER RULE: whenever the head or the body moves, the eyes go first, then the head, then the body, one after another; the eyes land on the new target before the chin and shoulders follow.",
+      "Each expression change rides on a physical action (a blink, a breath, a move of the shoulders or a hand passing the face).",
+      B.enEyeline && acting?.eyeline && `EYELINE: ${noEndDot(acting.eyeline)}; each look lands and rests a moment.`,
+      BREATH_BLINK_EN,
+      multi && "Everyone in frame is live: whoever is listening keeps reacting with the eyes, brows, breath and a body action of their own.",
+      "Ongoing business (eating, sipping, handling a prop) carries on through a reaction and resumes after it. A gesture or look written for a word lands exactly on that word; an exclamation mark is punctuation, and the loudness of a line comes from its delivery.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  // how the body gets from one reference to the next: real movement through the joints, at one of two speeds
+  const continuityNote = [
+    refs.some((r) => r.role === "expression")
+      ? `CONTINUITY: the ${multi ? "frame" : "expression"} references show what each moment becomes; the body gets there by real movement through its joints, the way a person moves.`
+      : "CONTINUITY: the body gets from one beat to the next by real movement through its joints, the way a person moves.",
+    hands
+      ? "When the head turns, it turns on the neck and the shoulders follow, the face passing the front and settling on a turned angle; an arm travels from the shoulder through the elbow and wrist along one unbroken path, the hand staying in view."
+      : "When the head turns, it turns on the neck and the shoulders follow, the face passing the front and settling on a turned angle.",
+    changes
+      ? `Every change of expression plays at one of two speeds only, as each beat says. ${[usesSpeed("slow") && CHANGE_DEF_EN.slow, usesSpeed("snap") && CHANGE_DEF_EN.snap]
+          .filter(Boolean)
+          .join(" ")} Either way through real in-between steps, each new expression read for a breath before the next move.`
+      : "Every change of expression plays at one of two speeds only: very slow, stepping through in-between poses into the next expression, or a sharp snap of the face with a small settle; either way the face passes through real in-between steps, one part at a time, the head travelling on an arc around the neck, and each new expression lands and reads for a breath before the next move.",
+    cameraMove || endFrame
+      ? `${multi ? "The characters' sizes, proportions and costumes" : "The character's size, proportions and costume"} stay the same; the framing changes only with the camera as described${
+          hands ? "; a gesture toward the viewer stays at arm's length, level with the body" : ""
+        }.`
+      : `The framing, ${multi ? "every character's size and position, and the costumes" : "the character's size and position, and the costume"} carry over unchanged from one moment to the next${
+          hands ? "; a gesture toward the viewer stays at arm's length, level with the body" : ""
+        }.`,
+  ].join(" ");
+  // the body's own weight in this scene and what follows it (how heavy it all reads is the studio block's)
+  const weightWith = (B: ActBudget) =>
+    [
+      "WEIGHT AND FOLLOW-THROUGH:",
+      B.enWeight && acting?.weight && sentence(upperFirst(noEndDot(acting.weight))),
+      `Every reaction has a cause, in order: the body first, then ${noEndDot(acting?.heavy || "the hair and the heavier costume")}, then ${noEndDot(
+        acting?.light || "the lighter accessories",
+      )}; they follow the body and settle.`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  // the camera as one line of feel (the studio block's [CAMERA] says how the hand-held camera breathes)
+  const theChars = multi ? "the characters'" : "the character's";
+  const cameraNote = directorCamera
+    ? `CAMERA: exactly as in the DIRECTOR'S DIRECTION below (rig, path, speed, height and angle); one continuous take, and ${theChars} proportions stay the same.`
+    : cameraMove
+      ? `CAMERA: hand-held, following the moves in the beats; one continuous take, and ${theChars} proportions stay the same.`
+      : endFrame
+        ? `CAMERA: one continuous take from the start frame's framing to the end frame's framing, and ${theChars} proportions stay the same.`
+        : `CAMERA: the framing holds on the ${multi ? "group" : "character"} for the whole shot, with only the faint sway of a hand-held camera; ${
+            multi ? "every character stays" : "the character stays"
+          } at the same distance, size and position in the frame.`;
+  const notesWith = (B: ActBudget) =>
+    `DIRECTOR'S NOTES:\n${[
+      acting?.scene && `THE SCENE: ${sentence(noEndDot(acting.scene))}`,
+      arcStates(),
+      faceBodyWith(B),
+      continuityNote,
+      weightWith(B),
+      cameraNote,
+    ]
+      .filter((x): x is string => Boolean(x))
+      .map((x, i) => `${i + 1}. ${x}`)
+      .join("\n")}`;
+  const introWith = (B: ActBudget) =>
+    [
+      `${data.acting.duration} seconds, ${data.video.aspectRatio}, ONE continuous shot in one unbroken take${
+        multi ? ` of ${data.cast.length} characters` : ""
+      }: every beat below is a moment of this same shot. ${
+        multi
+          ? "Match the reference images: every character keeps their own face, hair, colors, costume and the shared drawing style, each feature staying with its own character."
+          : "Match the reference images: same face, hair, colors, costume and drawing style."
+      }`,
+      multi && `Cast (exactly these ${data.cast.length} characters, always in these screen positions; nobody else): ${blockingEn(data)}.`,
+      refListEn,
+      refMomentsEn,
+      styleLineEn(B),
+    ]
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .join("\n");
+  const shotLine = `SHOT: ${cameraMove ? `starting at ${FRAMING_VIDEO_EN[framing]}` : FRAMING_VIDEO_EN[framing]}, ${
+    background ? "background as in the DIRECTOR'S DIRECTION below" : "white background"
+  }${angle ? "" : ", eye-level"}${vertical ? ", composed for a vertical frame" : ""}. COMPOSITION: ${
+    background
+      ? `${multi ? "the characters keep" : "the character keeps"} the reference proportions (face, neck, shoulders, head-to-body size); the white margins in the reference images are only padding outside the scene.`
+      : multi
+        ? "the characters in their screen positions, keeping the reference proportions (face, neck, shoulders, head-to-body size) and their relative heights, on a white background."
+        : `the character centered and keeping the reference proportions (face, neck, shoulders, head-to-body size), with white background filling the ${vertical ? "top and bottom" : "left and right"}.`
+  } FACE ANGLE: ${multi ? "every face" : "the face"} always at least slightly turned or tilted off the lens axis (three-dimensional); any look into the lens comes from that turned head. ${
+    multi ? `Only these ${data.cast.length} characters appear` : "Only this one character appears"
+  }, the frame free of text and subtitles.`;
+  // a start frame is the first frame itself: no second description of it
+  const frameZero = asStates && acting?.frameZero && refs.length ? `Frame zero: ${sentence(noEndDot(acting.frameZero))}` : "";
+  const summaryWith = (B: ActBudget) =>
+    B.enSummary
+      ? `In short: real speed; weighted movements and held pauses; eyes a natural size; AN EMOTIONAL ARC PLAYED IN FULL: ${data.acting.segments
+          .map((x) => enBeats.get(x.expressionId)!.mood)
+          .join(", ")}, each change with its trigger, eyes first, then head, then body.`
+      : "";
+  const assembleActing = (B: ActBudget) =>
+    [
+      introWith(B),
+      notesWith(B),
+      shotLine,
+      dialogueRuleEn,
+      [voicesEn(B), lang === "Old English" && OLD_ENGLISH_HINT].filter(Boolean).join("\n"),
+      [frameZero, beatsWith(B).join("\n\n")].filter(Boolean).join("\n\n"),
+      summaryWith(B),
+      directorBlock,
+      constraints,
+    ]
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .join("\n\n");
+
   // a group scene needs room for the cast, the voices and every character's acting per beat
   // the studio block grew (weight, camera, sound): its extra length is not taken from the beats
-  const lengthTarget =
-    (enBeats.size ? VIDEO_PROMPT_TARGET_EN : VIDEO_PROMPT_TARGET) + (multi ? VIDEO_PROMPT_EXTRA_PER_CHARACTER * (data.cast.length - 1) : 0) + constraintsExtra(constraints) + keepPainted(styleText, data.dimension).length +
-    ACTING_EN.length + arcLine(en.arc).length + FACE_ANGLE_EN.length;
+  const perCharacter = multi ? VIDEO_PROMPT_EXTRA_PER_CHARACTER * (data.cast.length - 1) : 0;
+  const faceLines = data.acting.segments.filter((x) => enBeats.get(x.expressionId)?.facework).length;
+  // a beat without a picture carries its look and head direction in words
+  const noPicture = data.acting.segments.filter((x) => !refNo(x.expressionId)).length;
+  const lengthTarget = asStates
+    ? VIDEO_PROMPT_TARGET_ACTING +
+      perCharacter +
+      (multi ? GROUP_NOTES_ROOM : 0) +
+      constraintsExtra(constraints) +
+      keepPainted(styleText, data.dimension).length +
+      EXTRA_PER_BEAT * Math.max(0, data.acting.segments.length - 3) +
+      FACE_LINE_ROOM * faceLines +
+      CHANGE_ROOM * changes +
+      (source === "references" ? NO_PICTURE_ROOM * noPicture : 0)
+    : (enBeats.size ? VIDEO_PROMPT_TARGET_EN : VIDEO_PROMPT_TARGET) + perCharacter + constraintsExtra(constraints) + keepPainted(styleText, data.dimension).length +
+      ACTING_EN.length + arcLine(en.arc).length + FACE_ANGLE_EN.length;
   let prompt = "";
-  for (const B of BUDGETS) {
-    prompt = assemble(B);
-    if (prompt.length <= lengthTarget) break;
-  }
+  if (asStates)
+    for (const B of ACT_BUDGETS) {
+      prompt = assembleActing(B);
+      if (prompt.length <= lengthTarget) break;
+    }
+  else
+    for (const B of BUDGETS) {
+      prompt = assemble(B);
+      if (prompt.length <= lengthTarget) break;
+    }
 
   return {
     recommendedModel: multi ? "Kling 4.0 (여러 인물·대사 분리에 가장 안정적) / Seedance 2.5" : "Kling 4.0 / Seedance 2.5 (참고 그림 여러 장 첨부)",
@@ -1340,6 +1906,15 @@ export const keepPainted = (style: string, dim: Dimension = "3d") =>
  */
 export const ACTING_EN =
   "FACE AND BODY: feature-film character acting, broad enough to read at a glance and grounded. Natural blinking; forehead and brows always active and matched to each state, no mask-face, no dead eyes. Eyes stay a natural, moderate size. ORDER RULE: in every change the eyes move first, then the head, then the body, one after another. Eyelines are held steady, never darting. At the emotional peak, a moving hold: the pose stops and only the breath, shoulders, eyes and tears move. Everyone in frame is live: whoever is not speaking keeps reacting with small head turns, breathing and small hand actions. Ongoing business (eating, sipping, smoking, handling a prop) carries on through a reaction: the reaction layers on top — eyes, then brows, then head — and the business resumes. A gesture or look written for a word lands exactly on that word; how loud a line is comes from its delivery, and an exclamation mark is punctuation, not volume.";
+
+/**
+ * The acting rules of Facial Acting Studio that hold in any mode (2026-11-25), for the storyboard prompt: a calm
+ * head with the body carrying the size, two speeds of a change of face (a medium speed melts it), breath and
+ * blinks with eyes that move on their own and land somewhere new, each hand keeping its job and its arm.
+ * Written once per prompt, with no prohibition of its own.
+ */
+export const FACES_IN_MOTION_EN =
+  "FACES IN MOTION: a calm head and hair, the size of the acting carried by the shoulders, torso and arms. Every change of a face plays at one of two speeds only: very slow, part by part (eyes, then brows and lids, then mouth), or a sharp snap led by a breath and a blink with the head keeping its angle; either way through real in-between steps, each new expression read for a breath. Chest and shoulders rise and fall with each breath; the eyes often move on their own while the head stays still, and a look or turn that comes back settles at a different height or tilt than where it left. A hand keeps its job from one panel to the next, each hand joined to its own arm.";
 
 /**
  * The team's composition rule (storyboard): a face is never frontal in a horizontally symmetrical frame, and
@@ -1751,6 +2326,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
         `Voices: ${voices.map((v) => `${castName(data, v.id)} — ${noEndDot(clip(v.text, 160) || clean(v.text).slice(0, 80))}`).join("; ")}. Speak only the exact dialogue below; never read direction text aloud.`,
       arcLine(en.arc),
       ACTING_EN,
+      FACES_IN_MOTION_EN,
       `Everyone stays alive between the panels (breathing, blinks, small weight shifts); every change ${multiShot ? "inside a shot " : ""}is acted through a physical action and in-between poses. Each action reads in order: look, prepare, act, contact, settle; the result pose holds long enough to read.${
         multiShot ? " Across a cut, the characters, costumes, world and light stay the same." : ""
       }`,
@@ -1776,7 +2352,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
     constraintsExtra(constraints) +
     keepPainted(en.style ?? data.style, data.dimension).length +
     // the acting doctrine, the arc and frame zero are written once and never cut
-    ACTING_EN.length + arcLine(en.arc).length + frameZero.length + COMPOSITION_EN.length;
+    ACTING_EN.length + FACES_IN_MOTION_EN.length + arcLine(en.arc).length + frameZero.length + COMPOSITION_EN.length;
   let prompt = "";
   for (const B of STORY_BUDGETS) {
     prompt = [headerWith(B), frameZero, beatsWith(B).join("\n\n"), directorBlock, constraints].filter(Boolean).join("\n\n");
