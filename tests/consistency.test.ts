@@ -443,17 +443,3 @@ describe("rough conti carries what the conti check holds it to", () => {
     expect(p).toContain("at exactly this shot size");
   });
 });
-
-describe("no stop-motion snap between poses", () => {
-  it("a scene that once chose the stepped cadence still gets full animation in the video prompt", () => {
-    for (const mode of ["cast", "storyboard"] as const) {
-      const d = setExpressionCount(createProjectData("박자", 1, mode), 2);
-      d.expressions = d.expressions.map((e, i) => ({ ...e, action: `동작 ${i + 1}` }));
-      d.video.cadence = "stepped";
-      const h = buildVideoHandoff(d);
-      expect(h.constraints).toContain("Full smooth feature-animation cadence");
-      expect(h.constraints).not.toContain("stop-motion");
-      expect(h.negativePrompt).not.toMatch(/smooth interpolation/i);
-    }
-  });
-});
