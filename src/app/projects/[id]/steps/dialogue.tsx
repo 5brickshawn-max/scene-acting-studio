@@ -1,6 +1,5 @@
 "use client";
-import { castLabel, imageAspectFor, isVoiceOver, type StepIndex } from "@/lib/domain/project";
-import { estimateSpeechSeconds } from "@/lib/domain/speech";
+import { lineNeed, castLabel, imageAspectFor, isVoiceOver, type StepIndex } from "@/lib/domain/project";
 import { useEditor } from "../editor-context";
 import { AiAction, Field, PanelCrop } from "../ui";
 import { PendingProposal } from "../proposals";
@@ -64,7 +63,7 @@ export function DialogueStep({ onNavigate }: { onNavigate: (s: StepIndex) => voi
         {data.expressions.map((e, i) => {
           const l = lineOf(e.id);
           const seg = data.acting.segments.find((s) => s.expressionId === e.id);
-          const need = estimateSpeechSeconds(l.line);
+          const { total: need, change } = lineNeed(data, e.id, l.line);
           const have = seg ? seg.end - seg.start : 0;
           return (
             <li key={e.id} className="rounded-xl border border-line p-4 grid sm:grid-cols-[120px_1fr] gap-4">
@@ -91,7 +90,7 @@ export function DialogueStep({ onNavigate }: { onNavigate: (s: StepIndex) => voi
                 )}
                 {l.line && (
                   <p className={`text-[13px] ${seg && need > have ? "text-warn font-semibold" : "text-muted"}`}>
-                    말하는 데 약 {need}초{seg ? ` · 현재 구간 ${Math.round(have * 10) / 10}초` : ""}
+                    말하는 데 약 {need}초{change ? `(앞의 표정 전환 ${change}초 포함)` : ""}{seg ? ` · 현재 구간 ${Math.round(have * 10) / 10}초` : ""}
                     {seg && need > have ? " — 4단계에서 구간을 늘리거나 대사를 줄이세요." : ""}
                   </p>
                 )}

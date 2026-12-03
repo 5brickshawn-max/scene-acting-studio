@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createProjectData } from "@/lib/domain/project";
 import {
   buildVideoHandoff,
-  CHANGE_DEF_EN,
+  CHANGE_DEF_EN, SUDDEN_FEELING_EN,
   CHANGE_ROOM,
   EXTRA_PER_BEAT,
   FACE_LINE_ROOM,
@@ -101,7 +101,8 @@ describe("the acting written as states, brought over from Facial Acting Studio (
     expect(d.english!.beats.map((b) => [b.mood, b.change])).toEqual([
       ["BRACED FEAR", ""],
       ["OPEN GRIEF", "slow"],
-      ["IRON RESOLVE", "snap"],
+      // an older "snap" from the English write-up reads as slow
+      ["IRON RESOLVE", "slow"],
     ]);
     expect(freshEnglish(d).acting?.frameZero).toBe("She is already inhaling, screen-right fist gripping the chest strap.");
     // a direction set anew writes the acting again; a sheet made before the acting part is due once
@@ -144,19 +145,17 @@ describe("the acting written as states, brought over from Facial Acting Studio (
     expect(ok.find((i) => i.area === "제약사항")?.level).toBe("ok");
   });
 
-  it("plays every change at one of two speeds, named in the beat and described once", () => {
+  it("plays every change very slowly: each beat after the first opens with SLOW CHANGE, described once (no snap)", () => {
     const d = scene(1);
     const p = buildVideoHandoff(d).prompt;
-    expect(p).toContain(`Every change of expression plays at one of two speeds only, as each beat says. ${CHANGE_DEF_EN.slow} ${CHANGE_DEF_EN.snap} Either way through real in-between steps`);
+    expect(p).toContain(`Every change of expression plays very slowly. ${CHANGE_DEF_EN.slow} ${SUDDEN_FEELING_EN}`);
     expect(p).toContain("4.2–8.5s, OPEN GRIEF: SLOW CHANGE. Slowly, over a long breath, baring her heart");
-    // the head goes to another angle in the snap (chin down and tilted → chin up)
-    expect(p).toContain("8.5–15s, IRON RESOLVE: SNAP CHANGE, the head straight to its new angle. On a breath and a blink, her face sets hard; her shoulders open wide. A moving hold: Pose locked, tears falling, chest heaving. Result pose: Fists clenched, shoulders open, chin raised.");
+    // the beat the English once marked as a snap is slow too
+    expect(p).toContain("8.5–15s, IRON RESOLVE: SLOW CHANGE.");
+    expect(p).not.toMatch(/SNAP/);
     expect(p.match(/SLOW CHANGE: about two seconds/g)).toHaveLength(1);
-    // the same head direction as the beat before: the head keeps its angle
-    const same = structuredClone(d);
-    same.expressions[2].direction = { ...same.expressions[1].direction };
-    same.english = buildEnglishSheet(same, out(false));
-    expect(buildVideoHandoff(same).prompt).toContain("IRON RESOLVE: SNAP CHANGE, the head keeping its angle.");
+    // the first beat opens the video: no change into it
+    expect(p).not.toMatch(/0–4\.2s, BRACED FEAR: SLOW CHANGE/);
   });
 
   it("gives each beat its face line, its picture or its words, and its line", () => {
@@ -218,7 +217,8 @@ describe("the acting written as states, brought over from Facial Acting Studio (
     d.expressions = d.expressions.map((e, i) => ({ ...e, emotion: `컷 ${i + 1}`, action: `동작 ${i + 1}` }));
     const h = buildVideoHandoff(d);
     expect(h.prompt).toContain(FACES_IN_MOTION_EN);
-    expect(FACES_IN_MOTION_EN).toContain("Every change of a face plays at one of two speeds only");
+    expect(FACES_IN_MOTION_EN).toContain("Every change of a face plays very slowly, about two seconds");
+    expect(FACES_IN_MOTION_EN).not.toMatch(/snap/i);
     expect(FACES_IN_MOTION_EN).not.toMatch(/\bnever\b|\bno\b|\bnot\b/i);
     // a storyboard has no acting part: nothing of it is asked for
     expect(englishStale(d)).not.toContain("연기 흐름");

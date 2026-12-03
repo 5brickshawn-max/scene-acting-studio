@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { actingCheckKey, castLabel, distributionPlans, round3, sameTiming, timelineIssues, type ProjectData, type StepIndex } from "@/lib/domain/project";
-import { estimateSpeechSeconds } from "@/lib/domain/speech";
+import { lineNeed, actingCheckKey, castLabel, distributionPlans, round3, sameTiming, timelineIssues, type ProjectData, type StepIndex } from "@/lib/domain/project";
 import { useEditor } from "../editor-context";
 import { AiAction } from "../ui";
 import { PendingProposal } from "../proposals";
@@ -127,7 +126,7 @@ export function ActingStep({ onNavigate }: { onNavigate: (s: StepIndex) => void 
           const ei = indexOf(s.expressionId);
           const e = data.expressions[ei];
           const line = data.dialogue.lines.find((l) => l.expressionId === s.expressionId)?.line ?? "";
-          const need = estimateSpeechSeconds(line);
+          const { total: need, change } = lineNeed(data, s.expressionId, line);
           const len = s.end - s.start;
           return (
             <li key={s.expressionId} className="rounded-xl border border-line p-4 grid md:grid-cols-[1fr_auto] gap-3">
@@ -140,7 +139,11 @@ export function ActingStep({ onNavigate }: { onNavigate: (s: StepIndex) => void 
                   </span>
                   {line && <span className="text-muted">“{line}”</span>}
                 </div>
-                {line && need > len && <p className="notice notice-warn">대사에 약 {need}초가 필요한데 구간은 {round3(len)}초입니다.</p>}
+                {line && need > len && (
+                  <p className="notice notice-warn">
+                    대사에 약 {need}초가 필요한데{change ? `(표정 전환 ${change}초 포함)` : ""} 구간은 {round3(len)}초입니다.
+                  </p>
+                )}
                 <div>
                   <label className="text-[13px] font-semibold text-muted block mb-1" htmlFor={`tr-${s.expressionId}`}>다음 표정으로 넘어가는 연기</label>
                   <input id={`tr-${s.expressionId}`} className="input" value={s.transition} disabled={!canEdit}

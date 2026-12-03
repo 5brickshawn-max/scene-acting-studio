@@ -302,8 +302,8 @@ export const EnglishOut = z.object({
         .string()
         .describe("인물별 연기: 중심 인물의 얼굴 근육을 네 부분으로 따로 — 'brows: …; lids: …; eyes: …; cheeks: …' (200자 이내, 언제 바뀌는지와 좌우를 화면 기준으로). 스토리보드면 빈 문자열"),
       change: z
-        .enum(["", "slow", "snap"])
-        .describe("인물별 연기: 이 구간으로 넘어오는 표정 변화의 속도. slow = 아주 천천히(2초쯤), snap = 숨·깜빡임 뒤 몇 프레임 만에. 영상의 첫 구간과 스토리보드는 빈 문자열"),
+        .enum(["", "slow"])
+        .describe("인물별 연기: 이 구간으로 넘어오는 표정 변화의 속도 — 언제나 slow(아주 천천히, 2초쯤). 스냅은 쓰지 않음. 영상의 첫 구간과 스토리보드는 빈 문자열"),
       trigger: z.string().describe("인물별 연기: 다음 상태로 바뀌게 하는 계기(무엇을 보거나 듣거나 깨닫는 순간), 영어 한 구절 (110자 이내). 마지막 구간과 스토리보드는 빈 문자열"),
       action: z
         .string()

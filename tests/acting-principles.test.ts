@@ -3,8 +3,10 @@ import { ACTING_PRINCIPLES } from "@/lib/ai/prompts";
 
 describe("acting principles brought over from Facial Acting Studio (2026-11-25)", () => {
   it("carries the rules against morphing, mirrored arms and there-and-back looks", () => {
-    // two speeds of a change of expression: very slow, or a snap led by a breath and a blink
-    expect(ACTING_PRINCIPLES).toContain("표정이 바뀌는 순간은 두 속도 중 하나입니다");
+    // a change of expression is always very slow (the snap is gone); a sudden feeling's force comes from the body
+    expect(ACTING_PRINCIPLES).toContain("표정은 언제나 아주 천천히 바뀝니다");
+    expect(ACTING_PRINCIPLES).toContain("스냅(몇 프레임 만에 확 바뀜)은 쓰지 않습니다");
+    expect(ACTING_PRINCIPLES).toContain("크고 분명한 몸 동작으로 냅니다");
     expect(ACTING_PRINCIPLES).toContain("중간 속도로 스르르 바뀌면 얼굴이 녹듯 바뀝니다(모핑)");
     // eyes and head do not swing there and back
     expect(ACTING_PRINCIPLES).toContain("시선과 고개는 시계추처럼 왔다 갔다 하지 않습니다");

@@ -578,6 +578,20 @@ export function setDuration(data: ProjectData, duration: number): ProjectData {
 
 export type Distribution = { key: string; label: string; description: string; segments: ProjectData["acting"]["segments"] };
 
+/** A change of expression always plays very slowly, about this long (the snap is gone). */
+export const SLOW_CHANGE_SECONDS = 2;
+
+/**
+ * The time a segment needs for its line: the speaking time and — in a character-by-character scene, from the
+ * second segment on — the slow change of expression that comes before the line.
+ */
+export function lineNeed(data: Pick<ProjectData, "mode" | "acting">, expressionId: string, line: string): { speech: number; change: number; total: number } {
+  const speech = estimateSpeechSeconds(line);
+  const k = data.acting.segments.findIndex((s) => s.expressionId === expressionId);
+  const change = speech > 0 && data.mode !== "storyboard" && k > 0 ? SLOW_CHANGE_SECONDS : 0;
+  return { speech, change, total: Math.round((speech + change) * 10) / 10 };
+}
+
 /** Alternative ways to split the fixed total time, in the current expression order. */
 export function distributionPlans(data: ProjectData): Distribution[] {
   const { duration, segments } = data.acting;
@@ -589,12 +603,13 @@ export function distributionPlans(data: ProjectData): Distribution[] {
     { key: "even", label: "균등", description: "모든 표정에 같은 시간", segments: weightedSegments(ids, ids.map(() => 1), duration, transitions) },
   ];
   if (speech.some((x) => x > 0)) {
-    // speaking time + a beat to land each expression
+    // speaking time + a beat to land each expression (+ the slow change of face before it, from the second one)
+    const change = (i: number) => (data.mode !== "storyboard" && i > 0 ? SLOW_CHANGE_SECONDS : 0);
     plans.push({
       key: "speech",
       label: "대사 길이에 맞춤",
-      description: "대사를 말하는 시간에 표정을 보여줄 여유를 더해 나눔",
-      segments: weightedSegments(ids, speech.map((x) => x + 0.8), duration, transitions),
+      description: data.mode === "storyboard" ? "대사를 말하는 시간에 표정을 보여줄 여유를 더해 나눔" : "대사를 말하는 시간에 표정 전환(2초)과 표정을 보여줄 여유를 더해 나눔",
+      segments: weightedSegments(ids, speech.map((x, i) => x + 0.8 + change(i)), duration, transitions),
     });
   }
   if (n >= 2) {

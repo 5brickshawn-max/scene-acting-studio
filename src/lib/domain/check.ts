@@ -6,8 +6,7 @@
  */
 import { hasCameraMove } from "./constraints";
 import { VIDEO_PROMPT_TARGET, cameraTextMoves, shownBeats, type VideoHandoff } from "./handoff";
-import { castLabel, continuityAnchor, imageAspectFor, imageIsStale, sketchIsStale, shotsOf, timelineOrder, usesConti, type ProjectData } from "./project";
-import { estimateSpeechSeconds } from "./speech";
+import { lineNeed, castLabel, continuityAnchor, imageAspectFor, imageIsStale, sketchIsStale, shotsOf, timelineOrder, usesConti, type ProjectData } from "./project";
 import { retime, timingMismatch } from "./timing";
 import { englishStale } from "./english";
 import { VAGUE_WORDS } from "./principles";
@@ -247,12 +246,12 @@ export function preRenderCheck(data: ProjectData, h: VideoHandoff): CheckItem[] 
   const tight = data.acting.segments
     .map((s, k) => {
       const line = data.dialogue.lines.find((l) => l.expressionId === s.expressionId)?.line ?? "";
-      const need = estimateSpeechSeconds(line);
-      return { k, need, have: s.end - s.start };
+      const { total: need, change } = lineNeed(data, s.expressionId, line);
+      return { k, need, change, have: s.end - s.start };
     })
     .filter((x) => x.need > x.have);
   if (tight.length)
-    add("warn", "대사 시간", tight.map((x) => `${x.k + 1}번 구간: 대사에 약 ${x.need}초가 필요한데 ${r1(x.have)}초`).join(" · "), {
+    add("warn", "대사 시간", tight.map((x) => `${x.k + 1}번 구간: 대사에 약 ${x.need}초가 필요한데${x.change ? `(표정 전환 ${x.change}초 포함)` : ""} ${r1(x.have)}초`).join(" · "), {
       kind: "goto",
       step: 3,
       label: "4단계 시간 분배로",

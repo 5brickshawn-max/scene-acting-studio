@@ -1,5 +1,5 @@
 /* eslint-disable @next/next/no-img-element */
-import {
+import { lineNeed,
   FACING_LABEL,
   FRAMING_CUT,
   FRAMING_LABEL,
@@ -14,7 +14,6 @@ import {
   imageAspectFor,
   POSITION_LABEL,
 } from "@/lib/domain/project";
-import { estimateSpeechSeconds } from "@/lib/domain/speech";
 import { JOB_LABEL, type JobKind } from "@/lib/ai/schemas";
 import type { ReviewAsset, ReviewBundle, ReviewJob } from "@/lib/review-data";
 
@@ -303,7 +302,7 @@ export function ReviewView({ b, dataUrl }: { b: ReviewBundle; dataUrl: string })
           {d.expressions.map((e, i) => {
             const l = lineOf(e.id);
             const seg = segOf(e.id);
-            const need = estimateSpeechSeconds(l?.line ?? "");
+            const { total: need, change } = lineNeed(d, e.id, l?.line ?? "");
             const have = seg ? Math.round((seg.end - seg.start) * 10) / 10 : null;
             return (
               <li key={e.id} className="rounded-lg border border-line p-3 text-[14px] space-y-1">
@@ -315,7 +314,7 @@ export function ReviewView({ b, dataUrl }: { b: ReviewBundle; dataUrl: string })
                 {l?.delivery && <p>말투: {l.delivery}</p>}
                 {l?.line && (
                   <p className={have !== null && need > have ? "text-warn font-semibold" : "text-muted"}>
-                    말하는 데 약 {need}초{have !== null ? ` · 구간 ${have}초` : ""}
+                    말하는 데 약 {need}초{change ? `(앞의 표정 전환 ${change}초 포함)` : ""}{have !== null ? ` · 구간 ${have}초` : ""}
                   </p>
                 )}
               </li>

@@ -444,3 +444,26 @@ describe("rough conti carries what the conti check holds it to", () => {
     expect(p).toContain("at exactly this shot size");
   });
 });
+
+describe("a change of expression is always slow: 2 s before the line from the second segment", () => {
+  it("counts the slow change into the line's time (character-by-character only) and into the speech split", async () => {
+    const { lineNeed, SLOW_CHANGE_SECONDS, distributionPlans } = await import("@/lib/domain/project");
+    const { estimateSpeechSeconds } = await import("@/lib/domain/speech");
+    const d = setExpressionCount(createProjectData("천천히", 1, "cast"), 3);
+    const [a, b] = d.acting.segments.map((s) => s.expressionId);
+    const line = "We've got HER, though.";
+    const speech = estimateSpeechSeconds(line);
+    expect(lineNeed(d, a, line)).toEqual({ speech, change: 0, total: speech });
+    expect(lineNeed(d, b, line).change).toBe(SLOW_CHANGE_SECONDS);
+    expect(lineNeed(d, b, line).total).toBe(Math.round((speech + 2) * 10) / 10);
+    expect(lineNeed(d, b, "").total).toBe(0);
+    // a storyboard's panels are moments of one shot, not changes of face
+    const s = setExpressionCount(createProjectData("콘티", 1, "storyboard"), 3);
+    expect(lineNeed(s, s.acting.segments[1].expressionId, line).change).toBe(0);
+    // the split by speech gives the later segments their two seconds of change
+    d.dialogue.lines = d.expressions.map((e) => ({ expressionId: e.id, line, meaning: "", delivery: "" }));
+    const plan = distributionPlans(d).find((p) => p.key === "speech")!;
+    const len = plan.segments.map((x) => x.end - x.start);
+    expect(len[1]).toBeGreaterThan(len[0]);
+  });
+});

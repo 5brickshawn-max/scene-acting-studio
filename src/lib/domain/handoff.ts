@@ -1028,19 +1028,18 @@ export const NO_PICTURE_ROOM = 420;
 /** Added once for a scene of several characters written as states: who speaks, and everyone staying live. */
 export const GROUP_NOTES_ROOM = 500;
 /**
- * The two speeds of a change of expression (Facial Acting Studio 2026-11-24: a change at a medium speed keeps
- * morphing the face; either very slow, or a snap led by a breath and a blink with the head keeping its angle).
- * Each speed is described once, in the continuity note; a beat carries only a short mark.
+ * A change of expression always plays very slowly (team, Dec 2026: the snap is gone; Facial Acting Studio
+ * 2026-11-24: a change at a medium speed morphs the face). Described once, in the continuity note; every beat
+ * after the first carries only the short mark. A sudden feeling takes its force from the body afterwards.
  */
 export const CHANGE_DEF_EN = {
   slow: "SLOW CHANGE: about two seconds, eyes first, then brows and lids, then mouth, stepping through in-between poses into the next expression.",
-  snap: "SNAP CHANGE: a breath in and a blink, then the face changes in a few frames, the head keeping its angle or going straight to a new one in one small move, as the beat says, while the shoulders, torso and arms act the change at full size; accessories and hair ends sway once and rest.",
 } as const;
 export const CHANGE_EN = {
   slow: "SLOW CHANGE.",
-  snap: "SNAP CHANGE, the head keeping its angle.",
-  snapTurn: "SNAP CHANGE, the head straight to its new angle.",
 } as const;
+/** How a sudden feeling (shock, anger, resolve) reads when the face itself changes slowly. */
+export const SUDDEN_FEELING_EN = "A sudden feeling (shock, anger, resolve) takes its force from a big body action once the face has changed.";
 /** Said in the director's notes, whatever the constraints block holds (Facial Acting Studio 2026-11-23/24). */
 export const BREATH_BLINK_EN =
   "BREATH, BLINKS AND EYES, the whole time: chest and shoulders rise and fall with each breath, a breath in before each line; natural blinks every few seconds; the eyes often move on their own while the head stays still, and the gaze wavers when the feeling does. Eyes and head move unevenly, like a person: each look or turn lands somewhere new, in its own time; one that comes back settles at a different height or tilt than where it left.";
@@ -1252,7 +1251,7 @@ export function buildVideoHandoff(
             mood: b.mood ?? "",
             signs: reconcile(b.signs ?? "", "face", `${i + 1}번 표정 상태의 표시 (영어)`, adjustments),
             facework: reconcile(b.facework ?? "", "face", `${i + 1}번 구간 얼굴 근육 (영어)`, adjustments),
-            change: b.change ?? "",
+            change: b.change ? ("slow" as const) : ("" as const),
             trigger: reconcile(b.trigger ?? "", "motion", `${i + 1}번 표정 다음 상태로 가는 계기 (영어)`, adjustments),
             action: reconcile(b.action ?? "", "motion", `${i + 1}번 구간 연기 (영어)`, adjustments),
             hold: reconcile(b.hold ?? "", "motion", `${i + 1}번 구간 무빙 홀드 (영어)`, adjustments),
@@ -1279,10 +1278,8 @@ export function buildVideoHandoff(
     Boolean(acting) &&
     data.acting.segments.length > 0 &&
     data.acting.segments.every((x) => Boolean(enBeats.get(x.expressionId)?.action && enBeats.get(x.expressionId)?.mood));
-  // beats that name the speed of their change (slow / snap); the first beat of the video has none
-  const changeOf = (k: number) => (asStates && k > 0 ? enBeats.get(data.acting.segments[k].expressionId)?.change || "" : "");
-  const changes = data.acting.segments.filter((_, k) => changeOf(k)).length;
-  const usesSpeed = (v: "slow" | "snap") => data.acting.segments.some((_, k) => changeOf(k) === v);
+  // every beat after the first opens with its (slow) change of expression
+  const changes = asStates ? Math.max(0, data.acting.segments.length - 1) : 0;
   const fixedExpr = new Map(
     data.expressions
       .map((e, i) => [e, i] as const)
@@ -1384,14 +1381,6 @@ export function buildVideoHandoff(
     const e = byId.get(data.acting.segments[k]?.expressionId ?? "")?.e;
     return e ? performancesOf(data, e).find((p) => p.characterId === characterId)?.direction : undefined;
   };
-  /** Whether the lead of beat `k` keeps the head direction (face side, chin height, tilt) they had in the beat before. */
-  const sameHead = (k: number) => {
-    const e = byId.get(data.acting.segments[k]?.expressionId ?? "")?.e;
-    if (!e) return false;
-    const a = directionAt(k - 1, beatActor(data, e).id);
-    const b = e.direction;
-    return Boolean(a && a.facing === b.facing && a.pitch === b.pitch && a.tilt === b.tilt);
-  };
   /**
    * A beat whose expression has no picture says in words what the picture would have shown: the look of the face
    * and where the head, eyes and body point (Facial Acting Studio 2026-11-25, 스와르다 v33: beats without a picture
@@ -1452,7 +1441,7 @@ export function buildVideoHandoff(
         const span = `${fmtSec(seg.start)}–${fmtSec(seg.end)}s`;
         return [
           `${span}, ${eb.mood}${who ? ` — ${who}` : ""}: ${[
-            k > 0 && eb.change && (eb.change === "snap" && !sameHead(k) ? CHANGE_EN.snapTurn : CHANGE_EN[eb.change]),
+            k > 0 && CHANGE_EN.slow,
             sentence(noEndDot(eb.action)),
             eb.hold && `A moving hold: ${sentence(noEndDot(eb.hold))}`,
             last && eb.result && `Result pose: ${sentence(noEndDot(eb.result))}`,
@@ -1676,10 +1665,8 @@ export function buildVideoHandoff(
       ? "When the head turns, it turns on the neck and the shoulders follow, the face passing the front and settling on a turned angle; an arm travels from the shoulder through the elbow and wrist along one unbroken path, the hand staying in view."
       : "When the head turns, it turns on the neck and the shoulders follow, the face passing the front and settling on a turned angle.",
     changes
-      ? `Every change of expression plays at one of two speeds only, as each beat says. ${[usesSpeed("slow") && CHANGE_DEF_EN.slow, usesSpeed("snap") && CHANGE_DEF_EN.snap]
-          .filter(Boolean)
-          .join(" ")} Either way through real in-between steps, each new expression read for a breath before the next move.`
-      : "Every change of expression plays at one of two speeds only: very slow, stepping through in-between poses into the next expression, or a sharp snap of the face with a small settle; either way the face passes through real in-between steps, one part at a time, the head travelling on an arc around the neck, and each new expression lands and reads for a breath before the next move.",
+      ? `Every change of expression plays very slowly. ${CHANGE_DEF_EN.slow} ${SUDDEN_FEELING_EN} Each new expression reads for a breath before the next move.`
+      : `Every change of expression plays very slowly: about two seconds, one part at a time — eyes, then brows and lids, then mouth — stepping through in-between poses, the head travelling on an arc around the neck. ${SUDDEN_FEELING_EN} Each new expression lands and reads for a breath before the next move.`,
     cameraMove || endFrame
       ? `${multi ? "The characters' sizes, proportions and costumes" : "The character's size, proportions and costume"} stay the same; the framing changes only with the camera as described${
           hands ? "; a gesture toward the viewer stays at arm's length, level with the body" : ""
@@ -1909,12 +1896,12 @@ export const ACTING_EN =
 
 /**
  * The acting rules of Facial Acting Studio that hold in any mode (2026-11-25), for the storyboard prompt: a calm
- * head with the body carrying the size, two speeds of a change of face (a medium speed melts it), breath and
+ * head with the body carrying the size, a change of face always very slow (a medium speed melts it), breath and
  * blinks with eyes that move on their own and land somewhere new, each hand keeping its job and its arm.
  * Written once per prompt, with no prohibition of its own.
  */
 export const FACES_IN_MOTION_EN =
-  "FACES IN MOTION: a calm head and hair, the size of the acting carried by the shoulders, torso and arms. Every change of a face plays at one of two speeds only: very slow, part by part (eyes, then brows and lids, then mouth), or a sharp snap led by a breath and a blink with the head keeping its angle; either way through real in-between steps, each new expression read for a breath. Chest and shoulders rise and fall with each breath; the eyes often move on their own while the head stays still, and a look or turn that comes back settles at a different height or tilt than where it left. A hand keeps its job from one panel to the next, each hand joined to its own arm.";
+  "FACES IN MOTION: a calm head and hair, the size of the acting carried by the shoulders, torso and arms. Every change of a face plays very slowly, about two seconds, part by part (eyes, then brows and lids, then mouth), through real in-between steps, each new expression read for a breath; a sudden feeling takes its force from a big body action once the face has changed. Chest and shoulders rise and fall with each breath; the eyes often move on their own while the head stays still, and a look or turn that comes back settles at a different height or tilt than where it left. A hand keeps its job from one panel to the next, each hand joined to its own arm.";
 
 /**
  * The team's composition rule (storyboard): a face is never frontal in a horizontally symmetrical frame, and

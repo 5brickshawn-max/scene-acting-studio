@@ -211,7 +211,7 @@ export function EnglishBar() {
                   {b.action && (
                     <span className="block">
                       <strong>{b.mood}</strong>
-                      {b.change && <span className="text-muted"> ({b.change === "slow" ? "아주 천천히" : "스냅"})</span>} {b.action}
+                      {b.change && <span className="text-muted"> (아주 천천히)</span>} {b.action}
                       {b.facework && <span className="block text-muted">얼굴: {b.facework}</span>}
                     </span>
                   )}

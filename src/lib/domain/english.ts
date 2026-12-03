@@ -280,7 +280,8 @@ export function buildEnglishSheet(d: ProjectData, out: EnglishOut): EnglishSheet
           mood: cast1 ? fitText(b.mood ?? "", 40).toUpperCase() : "",
           signs: cast1 ? fitText(b.signs ?? "", 200) : "",
           facework: cast1 ? fitText(b.facework ?? "", 260) : "",
-          change: cast1 && e.id !== firstId && (b.change === "slow" || b.change === "snap") ? b.change : "",
+          // a change of expression is always slow now (an older "snap" reads as slow)
+          change: cast1 && e.id !== firstId && (b.change === "slow" || b.change === "snap") ? "slow" : "",
           trigger: cast1 ? fitText(b.trigger ?? "", 140) : "",
           action: cast1 ? fitText(b.action ?? "", 300) : "",
           hold: cast1 ? fitText(b.hold ?? "", 180) : "",
