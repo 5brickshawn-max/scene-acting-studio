@@ -1223,7 +1223,7 @@ export function buildVideoHandoff(
   const directorBlock = director
     ? `DIRECTOR'S DIRECTION (the director's own words: follow exactly; where it differs from the general camera, framing or background lines above, this wins):\n${director}`
     : "";
-  const constraints = constraintsFor(rig, data.video.weight, data.video.cadence, data.dimension);
+  const constraints = constraintsFor(rig, data.video.weight, "full", data.dimension);
   const assemble = (B: Budget) => [headerWith(B), beatsWith(B).join("\n\n"), directorBlock, constraints].filter(Boolean).join("\n\n");
   // a group scene needs room for the cast, the voices and every character's acting per beat
   // the studio block grew (weight, camera, sound): its extra length is not taken from the beats
@@ -1253,7 +1253,7 @@ export function buildVideoHandoff(
     overrides,
     directorBlock,
     lengthTarget,
-    negativePrompt: negativePrompt(data.video.weight, data.video.cadence, data.dimension),
+    negativePrompt: negativePrompt(data.video.weight, "full", data.dimension),
   };
 }
 
@@ -1766,7 +1766,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
   const firstExp = data.expressions.find((x) => x.id === data.acting.segments[0]?.expressionId);
   const zero = firstExp ? startState(panelTexts(data, firstExp, en).state) : "";
   const frameZero = zero ? `Frame zero: ${sentence(clip(zero, 220) || zero.slice(0, 220))}` : "";
-  const constraints = constraintsFor(rig, data.video.weight, data.video.cadence, data.dimension);
+  const constraints = constraintsFor(rig, data.video.weight, "full", data.dimension);
   // room for the named characters beyond four (their names, features and voices)
   // each panel past six carries its own action, camera and line
   const lengthTarget =
@@ -1798,7 +1798,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
     overrides,
     directorBlock,
     lengthTarget,
-    negativePrompt: negativePrompt(data.video.weight, data.video.cadence, data.dimension),
+    negativePrompt: negativePrompt(data.video.weight, "full", data.dimension),
   };
 }
 

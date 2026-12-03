@@ -14,7 +14,7 @@ import { HiggsfieldVideoPack } from "../packs";
 import { EnglishBar, PromptApplyBar, TextDiff, useVideoPrompt, type VideoPrompt } from "../prompt-tools";
 import { englishStale } from "@/lib/domain/english";
 import { VIDEO_MODELS, videoDuration, videoMaxDuration, type VideoModelKey } from "@/lib/higgsfield/models";
-import { CADENCE_LABEL, CADENCES, WEIGHT_LABEL, WEIGHT_LEVELS } from "@/lib/domain/constraints";
+import { WEIGHT_LABEL, WEIGHT_LEVELS } from "@/lib/domain/constraints";
 import type { PromptCheckResult } from "@/lib/ai/schemas";
 
 const short = (t: string, n = 90) => (t.length > n ? t.slice(0, n) + "…" : t);
@@ -405,19 +405,6 @@ export function VideoStep({ onNavigate }: { onNavigate: (s: StepIndex) => void }
             <p className="field-help">
               무게감은 실제 속도 그대로, 눈에 보이는 결과로 지시합니다: 짧은 체공과 빠른 낙하, 강한 착지와 충격 반응, 미끄러지지 않는 발, 빨리 떨어져 자리 잡는 머리카락·옷.
               ‘과장’은 “중력이 약 1.5배인 것처럼”을 더합니다(숫자는 이 한 줄에만). 넘어짐·낙하처럼 짧은 동작은 4단계 시간 분배에서 짧게(0.5초 안팎) 주세요.
-            </p>
-          </div>
-          <div>
-            <Seg
-              label="움직임 박자 (스튜디오 제약사항에 들어감)"
-              value={data.video.cadence}
-              options={CADENCES}
-              labels={CADENCE_LABEL}
-              onChange={(v) => setVideo({ cadence: v })}
-            />
-            <p className="field-help">
-              팀 기본은 <strong>풀 애니메이션</strong>(24fps on ones, 키 포즈 사이를 실제 움직임으로)입니다. 감정의 정점은 프레임 박자가 아니라 무빙 홀드(자세는 멈추고 숨·어깨·눈물만
-              움직임)로 시간을 줍니다. ‘스톱모션 박자’는 계단식 박자와 선 떨림(boil)이 필요한 장면에만 쓰세요.
             </p>
           </div>
           {/* the director's field was removed; a text left from before still goes into the prompt, so it stays visible and removable */}

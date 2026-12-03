@@ -378,7 +378,10 @@ export const ProjectDataSchema = z.object({
       refMode: z.enum(["auto", "conti", "panels"]).default("auto"),
       /** how heavy movement reads in the video (실제 무게 / 무겁게 / 과장: 중력 2배) */
       weight: z.enum(["natural", "heavy", "extra"]).default("heavy"),
-      /** motion cadence: full 24fps feature animation (the team's default) or stop-motion stepped timing */
+      /**
+       * motion cadence: always full 24fps feature animation now — poses join through real in-betweens. "stepped"
+       * (stop-motion, snapping from pose to pose) is no longer offered; older scenes that chose it are read as full.
+       */
       cadence: z.enum(["full", "stepped"]).default("full"),
       /** the director's direction (추가 연출): camera, light, background … kept whole in the video prompt */
       extraDirection: z.string(),
