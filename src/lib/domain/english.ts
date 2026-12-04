@@ -44,11 +44,9 @@ export function englishSources(d: ProjectData) {
  * Version of the acting instructions (character-by-character mode). act-v1 is Facial Acting Studio's acting sheet
  * as of 2026-11-25 (its acting-v22): states and triggers, ordered actions, each beat's face work, one of two
  * speeds for every change of expression, no there-and-back of eyes and head, the hand the design names, one
- * sizable body action per beat with a calm head. act-v2 lands a turn of the head before the face changes, on an
- * arc, and keeps blinks brief and to moments when the head is still (2026-12-04, the team's head-turn guide;
- * Facial Acting Studio's acting-v27). A new version makes the acting written before it due once.
+ * sizable body action per beat with a calm head. A new version makes the acting written before it due once.
  */
-const ACTING_VERSION = "act-v2";
+const ACTING_VERSION = "act-v1";
 
 /**
  * What the acting English (states, triggers, ordered actions, first frame, end pose, eyeline, scene) is made
