@@ -2176,6 +2176,8 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
   const shots = shotsOf(data);
   const cuts = cutBefore(data);
   const multiShot = shots.length > 1;
+  // 쇼트당 패널 1장: every panel is its own shot
+  const onePerPanel = multiShot && shots.every((sh) => sh.length === 1);
   const allowCuts = { allowCuts: multiShot };
   const rangeOf = (ids: string[]) => {
     const a = panelNo(ids[0]);
@@ -2238,7 +2240,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
       const cut = (t: string, max: number) => (max === Infinity ? clean(t) : clip(t, max));
       const shotNo = shots.findIndex((sh) => sh.includes(seg.expressionId)) + 1;
       return [
-        `${k + 1}. ${fmtSec(seg.start)}–${fmtSec(seg.end)} seconds: panel ${panelNo(seg.expressionId)}${p?.title ? ` — ${p.title}` : ""}${multiShot ? ` (shot ${shotNo})` : ""}`,
+        `${k + 1}. ${fmtSec(seg.start)}–${fmtSec(seg.end)} seconds: panel ${panelNo(seg.expressionId)}${p?.title ? ` — ${p.title}` : ""}${multiShot && !onePerPanel ? ` (shot ${shotNo})` : ""}`,
         multiShot && k > 0 && (cuts.get(seg.expressionId) ? "HARD CUT to a new shot here." : "Same shot: the camera moves on continuously from the previous panel, no cut."),
         n && (conti ? `Composition, blocking and camera: as in ${n} (rough sketch).` : `Frame target: ${n}.`),
         cut(action, B.action) && `Action: ${sentence(cut(action, B.action))}`,
@@ -2261,7 +2263,9 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
   const headerWith = (B: (typeof STORY_BUDGETS)[number]) =>
     [
       multiShot
-        ? `A ${data.acting.duration}-second animated scene, ${data.video.aspectRatio}, edited in ${shots.length} shots: ${shots.map((sh, i) => `shot ${i + 1} = ${rangeOf(sh)}`).join("; ")}. Cut ONLY where a beat says HARD CUT; inside a shot the camera travels continuously from one panel's framing to the next.`
+        ? onePerPanel
+          ? `A ${data.acting.duration}-second animated sequence, ${data.video.aspectRatio}, in ${shots.length} shots — one shot per storyboard panel, each opening with a hard cut. Inside a shot the camera moves only as that panel's Camera line says, and the action plays out before the cut.`
+          : `A ${data.acting.duration}-second animated scene, ${data.video.aspectRatio}, edited in ${shots.length} shots: ${shots.map((sh, i) => `shot ${i + 1} = ${rangeOf(sh)}`).join("; ")}. Cut ONLY where a beat says HARD CUT; inside a shot the camera travels continuously from one panel's framing to the next.`
         : `ONE single continuous shot with no cuts: a ${data.acting.duration}-second animated scene, ${data.video.aspectRatio}. The beats below follow storyboard panels — successive moments of this same shot; the camera travels continuously from one panel's framing to the next and never cuts.`,
       ...storyboardCastEn(data, en, B.features, B.features * 50),
       (en.style || data.style.trim()) && `Art style: ${sentence(clip(studioStyle(en.style ?? data.style, data.dimension), 200) || clean(studioStyle(en.style ?? data.style, data.dimension)).slice(0, 200))} Stay in this ${dimensionEn(data)} animation style; never photorealistic.${keepPainted(en.style ?? data.style, data.dimension)}`,

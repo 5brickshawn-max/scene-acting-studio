@@ -105,11 +105,11 @@ export function defaultPositions(n: number): Position[] {
  */
 export const SCENE_MODES = ["cast", "storyboard"] as const;
 export type SceneMode = (typeof SCENE_MODES)[number];
-export const SCENE_MODE_LABEL: Record<SceneMode, string> = { cast: "인물별 연기", storyboard: "스토리보드 (원 씬 원 컷)" };
+export const SCENE_MODE_LABEL: Record<SceneMode, string> = { cast: "인물별 연기", storyboard: "스토리보드 (쇼트당 패널 1장)" };
 export const SCENE_MODE_HELP: Record<SceneMode, string> = {
   cast: "표정(비트)마다 인물 한 명 한 명의 감정·얼굴·팔손·방향을 따로 정합니다. 1~4명이 연기하는 장면을 정밀하게 다룰 때.",
   storyboard:
-    "원 씬 원 컷: 컷 분할 없는 하나의 쇼트를 콘티처럼 패널 여러 장(쇼트 안의 순간·구도)으로 정합니다(장면 묘사·카메라·러프 스케치). 카메라는 패널에서 패널로 끊지 않고 이어서 움직입니다. 군중 장면이나 빠르게 만들 때.",
+    "하나의 시퀀스를 쇼트로 나누고, 쇼트마다 콘티 패널 1장으로 정합니다(장면 묘사·카메라·러프 스케치). 쇼트 사이는 컷으로 끊기고, 쇼트 안의 카메라 이동은 그 패널의 카메라 글에 씁니다. 군중 장면이나 빠르게 만들 때.",
 };
 
 /** "A", "B", "C" … — short cast labels used in prompts and the UI. */
@@ -172,11 +172,11 @@ export const ExpressionSchema = z.object({
   /** fingerprint of the panel's text (description · camera · continuity) the sketch was made for; null = unknown (older data) */
   sketchBasis: z.string().nullable().default(null),
   /**
-   * storyboard: how this panel follows the previous one. A storyboard is one scene, one cut (원 씬 원 컷): every
-   * panel is "continuous" (the camera moves on in the same shot). "cut" is only left in older scenes and is read
-   * as continuous too.
+   * storyboard: how this panel follows the previous one. A storyboard is one sequence of shots, one panel per shot
+   * (쇼트당 패널 1장): every panel opens its own shot with a cut. "continuous" is only left in older scenes (panels
+   * of one continuous shot) and is read as a cut too.
    */
-  link: z.enum(["continuous", "cut"]).default("continuous"),
+  link: z.enum(["continuous", "cut"]).default("cut"),
   /** group scenes: the acting of every other cast member in this same moment (one per member, cast order) */
   reactions: z.array(PerformanceSchema).default([]),
   /** 1-based panel number in the expression reference sheet, or null */
@@ -454,7 +454,7 @@ export function blankExpression(panel: number | null = null, characterId = ""): 
     principles: [],
     sketchAssetId: null,
     sketchBasis: null,
-    link: "continuous",
+    link: "cut",
     reactions: [],
     panel,
     emotion: "",
@@ -715,16 +715,20 @@ export function isVoiceOver(line: { vo?: boolean | null; delivery: string; meani
 }
 
 /**
- * Panel links in timeline order: true where a panel starts with a hard cut. A storyboard is one scene, one cut
- * (원 씬 원 컷): nothing is ever cut — an older scene's "cut" links are read as the camera moving on.
+ * Panel links in timeline order: true where a panel starts with a hard cut. A storyboard is one sequence, one
+ * panel per shot (쇼트당 패널 1장): every panel after the first opens a new shot — an older scene's "continuous"
+ * links (panels of one shot) are read as cuts too.
  */
 export function cutBefore(data: Pick<ProjectData, "mode" | "expressions" | "acting">): Map<string, boolean> {
-  return new Map(data.acting.segments.map((s) => [s.expressionId, false]));
+  return new Map(data.acting.segments.map((s, k) => [s.expressionId, data.mode === "storyboard" && k > 0]));
 }
 
-/** Panels an older design still marks as cuts (원 씬 원 컷 reads them as one shot; their text may still say "cut"). */
-export const legacyCuts = (d: Pick<ProjectData, "mode" | "expressions">) =>
-  d.mode === "storyboard" ? d.expressions.filter((e, i) => i > 0 && e.link === "cut").length : 0;
+/**
+ * Panels an older design joined to the one before it in the same shot (one-shot or several-panels-per-shot
+ * designs). They now open shots of their own; their camera text may still continue from the panel before.
+ */
+export const legacyJoins = (d: Pick<ProjectData, "mode" | "expressions">) =>
+  d.mode === "storyboard" ? d.expressions.filter((e, i) => i > 0 && e.link === "continuous").length : 0;
 /**
  * 장면 기준 그림: character-by-character scenes are built on it (the characters' identity and the shared shot);
  * a storyboard has no such step — the characters come from their design sheets and the world from the references.
@@ -733,8 +737,8 @@ export const usesScenePicture = (d: Pick<ProjectData, "mode">) => d.mode !== "st
 /** The scene is ready for pictures: a storyboard always, a character-by-character scene once it has its picture. */
 export const hasPictureBasis = (d: Pick<ProjectData, "mode" | "baseAssetId">) => !usesScenePicture(d) || Boolean(d.baseAssetId);
 
-/** Every panel joined into the one shot. */
-export const joinIntoOneShot = (d: ProjectData): ProjectData => ({ ...d, expressions: d.expressions.map((e) => ({ ...e, link: "continuous" as const })) });
+/** Every panel marked as its own shot (clears the older-design notice). */
+export const onePanelPerShot = (d: ProjectData): ProjectData => ({ ...d, expressions: d.expressions.map((e) => ({ ...e, link: "cut" as const })) });
 
 /**
  * 콘티 방식: the storyboard video is made from the character sheets, the background/assets and the rough
@@ -913,9 +917,9 @@ export function stepIssues(data: ProjectData, step: StepIndex): Issue[] {
   }
 
   if (step === 1 && cutLengthNotice(data)) warn(cutLengthNotice(data));
-  if (step === 1 && legacyCuts(data))
+  if (step === 1 && legacyJoins(data))
     warn(
-      `이전 방식으로 설계되어 컷 분할이 ${legacyCuts(data)}곳 있습니다. 스토리보드는 이제 원 씬 원 컷(쇼트 하나)으로만 만들어, 영상은 끊지 않고 한 쇼트로 이어집니다. 패널 글이 컷을 전제로 쓰였다면 ‘처음부터 다시 설계’로 다시 나누세요.`,
+      `이전 방식(한 쇼트에 패널 여러 장)으로 설계되어 앞 컷과 이어지는 컷이 ${legacyJoins(data)}개 있습니다. 스토리보드는 이제 쇼트마다 패널 1장이라, 영상에서 컷마다 화면이 끊기고 새 쇼트가 시작됩니다. 카메라 글이 앞 컷에서 이어지는 움직임으로 쓰였다면 ‘처음부터 다시 설계’로 다시 나누세요.`,
     );
   if (step === 1 && data.expressions.length > maxPanelsFor(data.mode))
     block(`${isStoryboard(data) ? "컷" : "표정"}이 ${data.expressions.length}개입니다. ${isStoryboard(data) ? "스토리보드" : "한"} 장면은 최대 ${maxPanelsFor(data.mode)}개입니다. 2단계 ①에서 ${maxPanelsFor(data.mode)}개 이하로 줄이세요(뒤쪽부터 빠지니, 줄인 뒤 ‘처음부터 다시 설계’를 권장).`);

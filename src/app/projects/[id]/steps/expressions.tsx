@@ -20,8 +20,8 @@ import {
   MAX_PANELS_STORYBOARD,
   cutLengthNotice,
   hasPictureBasis,
-  joinIntoOneShot,
-  legacyCuts,
+  legacyJoins,
+  onePanelPerShot,
   usesConti,
   sketchIsStale,
   withSketch,
@@ -762,7 +762,7 @@ function StoryboardStep({ onNavigate }: { onNavigate: (s: StepIndex) => void }) 
           </p>
         )}
         <div>
-          <div className="field-label">컷 수 (한 쇼트 안의 콘티 패널)</div>
+          <div className="field-label">컷 수 (= 쇼트 수, 쇼트마다 패널 1장)</div>
           <div className="seg">
             {Array.from({ length: MAX_PANELS_STORYBOARD - MIN_EXPRESSIONS + 1 }, (_, i) => i + MIN_EXPRESSIONS).map((n) => (
               <button key={n} aria-pressed={s.count === n} disabled={!canEdit} onClick={() => doc.edit(1, (x) => setExpressionCount(x, n))}>
@@ -917,13 +917,17 @@ function ShotStrip() {
           </span>
         ))}
       </div>
-      <p className="field-help">원 씬 원 컷: 컷 분할 없이 쇼트 하나로 찍습니다. 컷(패널)은 그 쇼트 안의 순간·구도이고, 카메라는 → 를 따라 끊지 않고 이어서 움직입니다.</p>
-      {legacyCuts(d) > 0 && (
+      <p className="field-help">
+        하나의 시퀀스를 쇼트로 나눕니다: 컷(패널) 하나가 쇼트 하나이고, ✂ 에서 화면이 끊기고 새 쇼트가 시작됩니다. 쇼트 안의 카메라 이동은 그 컷의 ‘카메라’ 글에 시작 구도 → 끝
+        구도로 씁니다.
+      </p>
+      {legacyJoins(d) > 0 && (
         <p className="notice notice-warn text-[14px]">
-          이전 방식으로 설계되어 컷 분할 표시가 {legacyCuts(d)}곳 남아 있습니다. 영상은 이제 끊지 않고 한 쇼트로 이어지니, 패널 글이 컷을 전제로 쓰였다면 ‘처음부터 다시 설계’로 다시 나누세요.
+          이전 방식(한 쇼트에 패널 여러 장)으로 설계되어 앞 컷과 이어지는 컷이 {legacyJoins(d)}개 있습니다. 영상은 이제 컷마다 끊기고 새 쇼트가 시작되니, 카메라 글이 앞 컷에서
+          이어지는 움직임으로 쓰였다면 ‘처음부터 다시 설계’로 다시 나누세요.
           {canEdit && (
-            <button type="button" className="btn btn-sm ml-2 mt-1" onClick={() => doc.edit(1, joinIntoOneShot)}>
-              표시 정리 (모두 한 쇼트로)
+            <button type="button" className="btn btn-sm ml-2 mt-1" onClick={() => doc.edit(1, onePanelPerShot)}>
+              표시 정리 (모두 쇼트로)
             </button>
           )}
         </p>
@@ -989,7 +993,7 @@ function PanelCard({ e, index }: { e: Expression; index: number }) {
         label="카메라"
         value={e.camera}
         onChange={(v) => update({ camera: v })}
-        placeholder={index > 0 ? "예: 앞 컷의 와이드에서 이어서 칼리엘라 쪽으로 다가가 입술 특대 클로즈업에 닿음" : "예: 와이드 로우앵글에서 칼리엘라 쪽으로 천천히 다가감"}
+        placeholder="예: 와이드 로우앵글에서 시작해 칼리엘라 쪽으로 천천히 다가가 바스트 숏으로 끝남 / 입술 특대 클로즈업, 고정"
       />
       <Field
         label="연결 상태 HU (시작 → 끝: 화면 위치·시선·몸 기준 손·발 접지·소품·동작 단계·감정·빛)"

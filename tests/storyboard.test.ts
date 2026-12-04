@@ -80,11 +80,12 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
     expect(second.prompt).toContain("칼리엘라 is speaking in this moment");
   });
 
-  it("builds a video prompt that follows the panels in one continuous take", () => {
+  it("builds a video prompt with one shot per panel", () => {
     const d = market();
     const h = buildVideoHandoff(d);
-    expect(h.prompt).toContain("The beats below follow storyboard panels — successive moments of this same shot; the camera travels continuously");
-    expect(h.prompt).toContain("2. 2–4 seconds: panel 2 — 칼리엘라 등장\nFrame target: reference image 3.\nAction: 그 사이로 칼리엘라가 걸어 나온다.\nCamera: 칼리엘라 쪽으로 다가감.");
+    expect(h.prompt).toContain("A 8-second animated sequence, 16:9, in 4 shots — one shot per storyboard panel, each opening with a hard cut.");
+    expect(h.prompt).toContain("2. 2–4 seconds: panel 2 — 칼리엘라 등장\nHARD CUT to a new shot here.\nFrame target: reference image 3.\nAction: 그 사이로 칼리엘라가 걸어 나온다.\nCamera: 칼리엘라 쪽으로 다가감.");
+    expect(h.prompt).not.toContain("(shot 2)");
     expect(h.prompt).toContain('칼리엘라 says exactly (English): "Step aside."');
     expect(h.prompt).toContain('브람 says exactly (English): "Not one step further!"');
     expect(h.prompt).toContain("Crowd sound only as quiet natural ambience, never words.");
@@ -113,8 +114,8 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
     expect(next.expressions[0]).toMatchObject({ emotion: "T0", action: "A0", camera: "C0" });
     expect(next.expressions[1].action).toBe(d.expressions[1].action);
     expect(next.expressions[3].characterId).toBe(d.cast[1].id);
-    // one scene, one cut: the AI's cut is read as the camera moving on
-    expect(next.expressions[3].link).toBe("continuous");
+    // one panel per shot: whatever link the AI names, every panel opens its own shot
+    expect(next.expressions[3].link).toBe("cut");
 
     d.english = buildEnglishSheet(d, {
       language: "English",
@@ -135,7 +136,7 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
     const ctx = projectContext(market(), 1);
     expect(ctx).toContain("통제 방식: 스토리보드");
     expect(ctx).toContain("군중·배경 인물: 횃불을 든 상인과 구경꾼 수십 명");
-    expect(ctx).toContain("컷 2: [이어짐] 칼리엘라 등장 · 장면 묘사: 그 사이로 칼리엘라가 걸어 나온다.");
+    expect(ctx).toContain("컷 2: [컷 분할 — 새 쇼트] 칼리엘라 등장 · 장면 묘사: 그 사이로 칼리엘라가 걸어 나온다.");
     const panels = { summary: "", continuity: "", panels: [{ title: "t", action: "a", camera: "c", state: "", principles: [], speaker: 0, link: "continuous" }] };
     expect(consultSchemaFor(1, true).safeParse({ reply: "", proposal: panels }).success).toBe(true);
     expect(consultSchemaFor(1, false).safeParse({ reply: "", proposal: panels }).success).toBe(false);
@@ -173,32 +174,30 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
     expect(h.prompt.length).toBeLessThanOrEqual(h.lengthTarget);
   });
 
-  it("is always one scene, one cut (원 씬 원 컷): an older scene's cut links are read as one shot", async () => {
-    const { legacyCuts, joinIntoOneShot } = await import("@/lib/domain/project");
+  it("is one sequence, one panel per shot: an older one-shot design's joined panels are read as shots", async () => {
+    const { legacyJoins, onePanelPerShot } = await import("@/lib/domain/project");
     const d = market();
-    d.expressions[1].link = "cut";
-    d.expressions[3].link = "cut";
-    expect(shotsOf(d).map((sh) => sh.map((id) => d.expressions.findIndex((e) => e.id === id) + 1))).toEqual([[1, 2, 3, 4]]);
-    expect(legacyCuts(d)).toBe(2);
-    expect(stepIssues(d, 1).map((i) => i.message).join(" ")).toContain("이전 방식으로 설계되어 컷 분할이 2곳 있습니다");
-    expect(legacyCuts(joinIntoOneShot(d))).toBe(0);
-
-    d.expressions[2].action = "다음 컷으로 넘어가며 브람이 앞으로 나선다.";
+    d.expressions[1].link = "continuous";
+    d.expressions[3].link = "continuous";
+    expect(shotsOf(d).map((sh) => sh.map((id) => d.expressions.findIndex((e) => e.id === id) + 1))).toEqual([[1], [2], [3], [4]]);
+    expect(legacyJoins(d)).toBe(2);
+    expect(stepIssues(d, 1).map((i) => i.message).join(" ")).toContain("앞 컷과 이어지는 컷이 2개 있습니다");
+    expect(legacyJoins(onePanelPerShot(d))).toBe(0);
     const h = buildVideoHandoff(d);
-    expect(h.prompt).toContain("ONE single continuous shot with no cuts");
-    expect(h.prompt).not.toContain("HARD CUT");
+    expect(h.prompt).toContain("one shot per storyboard panel, each opening with a hard cut");
+    expect(h.prompt).not.toContain("ONE single continuous shot");
     const imgs = buildExpressionHandoffs(d);
-    expect(imgs[1].prompt).toContain("successive moments of ONE continuous shot");
-    expect(imgs[1].prompt).not.toContain("opens it with a hard cut");
+    expect(imgs[1].prompt).toContain("ONE scene of 4 shots");
+    expect(imgs[1].prompt).toContain("This panel is in shot 2 and opens it with a hard cut");
   });
 
-  it("keeps one continuous shot (and rewrites stray cut talk) when nothing is cut", () => {
+  it("keeps talk of cuts as written (every panel is a shot)", () => {
     const d = market();
     d.expressions[2].action = "다음 컷으로 넘어가며 브람이 앞으로 나선다.";
     const h = buildVideoHandoff(d);
-    expect(h.prompt).toContain("ONE single continuous shot with no cuts");
-    expect(h.prompt).not.toContain("HARD CUT");
-    expect(h.prompt).not.toContain("다음 컷으로");
+    expect(h.prompt).toContain("HARD CUT");
+    expect(h.prompt).toContain("다음 컷으로 넘어가며");
+    expect(h.adjustments.some((a) => a.rule.includes("‘컷’"))).toBe(false);
   });
 
   it("joins consecutive panels side by side instead of leaving any out when there are too many", () => {
