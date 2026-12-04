@@ -1,4 +1,5 @@
 import { castLabel, FACING_LABEL, FRAMING_CUT, FRAMING_LABEL, GAZE_LABEL, imageAspectFor, INTENSITY_LABEL, POSITION_LABEL, type ProjectData } from "@/lib/domain/project";
+import { hasShotPlan, shotPlanText } from "@/lib/domain/cutting";
 
 export const BASE_SYSTEM = `당신은 애니메이션 스튜디오(장면마다 2D 또는 3D & 2.5D)의 장면 연기(씬 액팅) 디렉터입니다. 팀원과 함께 출연진 → 표정 → 대사 → 액팅 → 영상 프롬프트 순서로 한 장면을 정리합니다. 장면에는 인물이 1~4명 나오며, 모두 컷 없는 한 쇼트 안에 있습니다.
 
@@ -19,6 +20,7 @@ export const BASE_SYSTEM = `당신은 애니메이션 스튜디오(장면마다 
 - 표정(비트) 대신 컷(콘티의 한 칸)으로 다룹니다. 컷마다 그 순간 화면 전체를 한 장의 그림으로 정합니다: 장면 묘사(누가 무엇을 하는지, 군중 포함), 카메라, 말하는 인물.
 - 인물별 얼굴 근육·방향은 따로 정하지 않고, 화면 위치도 컷마다 바뀔 수 있습니다.
 - 스토리보드는 하나의 시퀀스를 쇼트로 나눕니다: 컷(콘티 패널) 하나가 쇼트 하나이고(쇼트당 패널 1장), 컷 사이는 컷 분할로 끊깁니다. 쇼트 안의 카메라 이동은 그 컷의 카메라 글에 시작 구도 → 끝 구도로 씁니다.
+- 컷은 비트(관객이 새로 알게 되는 정보·감정이 바뀌는 곳)에서 나눕니다. 한 동작의 중간 자세를 여러 컷으로 쪼개거나, 같은 인물을 같은 크기로 조금만 다른 각도에서 잇따라 잡으면 화면이 튑니다(점프). 쇼트마다 컷 설계 — 역할, 컷하는 이유, 먼저 볼 대상, 앞 컷과의 연결(동작·시선·반응·인서트·결과·다시 보여 주기·시간 생략·장소 이동)과 이어 받을 단서, 샷 크기, 주 대상 — 를 정하고 그에 맞게 그립니다.
 
 여러 인물 장면:
 - 인물은 출연진 번호(1부터)와 이름으로 구분합니다. 인물마다 화면 위치(왼쪽·가운데·오른쪽)가 정해져 있고, 쇼트 내내 바뀌지 않습니다.
@@ -128,7 +130,9 @@ export function projectContext(d: ProjectData, step: number): string {
       lines.push(
         `컷 ${i + 1}: ${i > 0 ? "[컷 분할 — 새 쇼트] " : ""}${e.emotion || "(제목 없음)"} · 장면 묘사: ${e.action || "(없음)"}${
           e.camera ? ` · 카메라: ${e.camera}` : ""
-        }${e.continuity ? ` · 연결 상태: ${e.continuity}` : ""} · 말하는 인물(대사가 있을 때): ${castLabel(d, e.characterId)}`,
+        }${e.continuity ? ` · 연결 상태: ${e.continuity}` : ""}${
+          hasShotPlan(e.shotPlan) ? ` · 컷 설계: ${shotPlanText(e.shotPlan, (id) => castLabel(d, id))}` : ""
+        } · 말하는 인물(대사가 있을 때): ${castLabel(d, e.characterId)}`,
       );
     });
   } else if (step >= 1) {

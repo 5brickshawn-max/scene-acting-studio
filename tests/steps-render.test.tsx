@@ -100,6 +100,9 @@ describe("step screens render for one and for several characters", () => {
     expect(s2).toContain("러프 콘티 전부 생성 (0컷)");
     // one panel per shot: no link choice, the rule stated by the shot strip
     expect(s2).not.toContain("앞 컷과의 연결");
+    // 컷 설계 (Shot-X): every panel says why it is cut and how it joins the one before
+    expect(s2).toContain("컷 설계 — 왜 여기서 자르고, 앞 컷과 무엇으로 잇는지");
+    expect(s2).toContain("먼저 볼 대상 (하나)");
     expect(s2).toContain("하나의 시퀀스를 쇼트로 나눕니다: 컷(패널) 하나가 쇼트 하나이고");
     expect(s2).toContain("쇼트 1");
     expect(s2).toContain("말하는 인물 (이 컷에 대사가 있을 때)");

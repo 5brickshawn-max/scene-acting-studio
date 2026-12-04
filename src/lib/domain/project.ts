@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { estimateSpeechSeconds } from "./speech";
 import type { ScenarioEstimate } from "./scenario";
+import { BLANK_SHOT_PLAN, cutWarnings, JOIN_KINDS, SHOT_SIZES } from "./cutting";
 
 /** The five workflow steps. Index = step number. */
 export const STEPS = ["출연진", "표정", "대사", "액팅", "영상 프롬프트"] as const;
@@ -178,6 +179,22 @@ export const ExpressionSchema = z.object({
    * of one continuous shot) and is read as a cut too.
    */
   link: z.enum(["continuous", "cut"]).default("cut"),
+  /**
+   * storyboard 컷 설계 (Shot-X, 2026-12-04): why this shot exists and how it joins the shot before — its role, the
+   * reason to cut (what is new), what to read first, the join and the cue carried over, its size and main subject.
+   * Empty in older designs and in character-by-character mode.
+   */
+  shotPlan: z
+    .object({
+      role: z.string().default(""),
+      reason: z.string().default(""),
+      focus: z.string().default(""),
+      join: z.enum(["", ...JOIN_KINDS]).default(""),
+      bridge: z.string().default(""),
+      size: z.enum(["", ...SHOT_SIZES]).default(""),
+      subject: z.string().default(""),
+    })
+    .default({ ...BLANK_SHOT_PLAN }),
   /** group scenes: the acting of every other cast member in this same moment (one per member, cast order) */
   reactions: z.array(PerformanceSchema).default([]),
   /** 1-based panel number in the expression reference sheet, or null */
@@ -271,6 +288,9 @@ export const EnglishSheetSchema = z.object({
       delivery: z.string(),
       /** storyboard: this panel's continuity state (연결 상태) */
       state: z.string().default(""),
+      /** storyboard 컷 설계: what to read first, and the cue carried over from the shot before */
+      focus: z.string().default(""),
+      bridge: z.string().default(""),
       /** group scenes: every other character's acting in this beat */
       others: z.array(z.object({ characterId: z.string(), emotion: z.string(), face: z.string(), body: z.string() })).default([]),
       /*
@@ -461,6 +481,7 @@ export function blankExpression(panel: number | null = null, characterId = ""): 
     sketchAssetId: null,
     sketchBasis: null,
     link: "cut",
+    shotPlan: { ...BLANK_SHOT_PLAN },
     reactions: [],
     panel,
     emotion: "",
@@ -939,6 +960,8 @@ export function stepIssues(data: ProjectData, step: StepIndex): Issue[] {
     warn(
       `이전 방식(한 쇼트에 패널 여러 장)으로 설계되어 앞 컷과 이어지는 컷이 ${legacyJoins(data)}개 있습니다. 스토리보드는 이제 쇼트마다 패널 1장이라, 영상에서 컷마다 화면이 끊기고 새 쇼트가 시작됩니다. 카메라 글이 앞 컷에서 이어지는 움직임으로 쓰였다면 ‘처음부터 다시 설계’로 다시 나누세요.`,
     );
+  if (step === 1 && cutWarnings(data).length)
+    warn(`컷 설계에서 튀어 보일 수 있는 곳(점프 후보)이 ${cutWarnings(data).length}건 있습니다 — 쇼트 구성 표와 각 컷의 ‘컷 설계’를 보고, 새로 보이는 것이 없는 컷은 합치거나 크기·시점·먼저 볼 대상을 분명히 바꾸세요.`);
   if (step === 1 && data.expressions.length > maxPanelsFor(data.mode))
     block(`${isStoryboard(data) ? "컷" : "표정"}이 ${data.expressions.length}개입니다. ${isStoryboard(data) ? "스토리보드" : "한"} 장면은 최대 ${maxPanelsFor(data.mode)}개입니다. 2단계 ①에서 ${maxPanelsFor(data.mode)}개 이하로 줄이세요(뒤쪽부터 빠지니, 줄인 뒤 ‘처음부터 다시 설계’를 권장).`);
   if (step === 1 && isStoryboard(data)) {

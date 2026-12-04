@@ -9,6 +9,7 @@
  * is made again.
  */
 import { effectiveText, type EnglishSheet, type ProjectData } from "./project";
+import { hasShotPlan, shotPlanText } from "./cutting";
 
 /** FNV-1a: a short, stable fingerprint of a text. */
 export function textKey(s: string): string {
@@ -94,6 +95,8 @@ function beatSources(d: ProjectData): string[] {
           line?.line ?? "",
           line?.meaning ?? "",
           line ? effectiveText(d, "delivery", e.id, line.delivery) : "",
+          // 컷 설계 (Shot-X): only when there is one, so the English of older designs stays fresh
+          ...(d.mode === "storyboard" && hasShotPlan(e.shotPlan) ? [shotPlanText(e.shotPlan)] : []),
         ]);
   });
 }
@@ -214,6 +217,8 @@ type EnglishOut = {
     transition: string;
     delivery: string;
     state?: string;
+    focus?: string;
+    bridge?: string;
     others?: { character: number; emotion: string; face: string; body: string }[];
     mood?: string;
     signs?: string;
@@ -271,6 +276,8 @@ export function buildEnglishSheet(d: ProjectData, out: EnglishOut): EnglishSheet
           transition: fitText(b.transition, 140),
           delivery: fitText(b.delivery, 180),
           state: fitText(b.state ?? "", 260),
+          focus: cast1 ? "" : fitText(b.focus ?? "", 100),
+          bridge: cast1 ? "" : fitText(b.bridge ?? "", 200),
           others: (b.others ?? []).flatMap((o) => {
             const id = d.cast[o.character - 1]?.id;
             return id && id !== e.characterId

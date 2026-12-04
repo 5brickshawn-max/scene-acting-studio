@@ -176,7 +176,7 @@ describe("영어 정리 (English for the prompts)", () => {
 
   it("the AI output schema takes the English sheet", () => {
     // the acting fields are part of the output (empty here: the sheet of a storyboard, or one made before them)
-    const blank = { mood: "", signs: "", facework: "", change: "" as const, trigger: "", action: "", hold: "", result: "" };
+    const blank = { focus: "", bridge: "", mood: "", signs: "", facework: "", change: "" as const, trigger: "", action: "", hold: "", result: "" };
     const whole = { scene: "", eyeline: "", frameZero: "", weight: "", heavy: "", light: "" };
     expect(EnglishOut.parse({ ...OUT, ...whole, beats: OUT.beats.map((b) => ({ ...b, ...blank })) }).beats).toHaveLength(4);
     expect(EnglishOut.safeParse(OUT).success).toBe(false);

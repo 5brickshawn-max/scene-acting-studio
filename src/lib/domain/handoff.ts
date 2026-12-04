@@ -14,6 +14,7 @@ import { comboId, MAX_COMBO_PARTS } from "@/lib/combo";
 import { MAX_PRINCIPLES, principleOf } from "./principles";
 import { constraintsFor, dropConstraintRepeats, negativePrompt, directorAngle, directorBackground, directorRig, hasCameraMove, reconcile, type Adjustment } from "./constraints";
 import { freshEnglish } from "./english";
+import { hasShotPlan, JOIN_EN, JOIN_SHORT_EN, SHOT_SIZE_EN, SHOT_SIZE_SHORT_EN, type JoinKind } from "./cutting";
 import {
   isVoiceOver,
   cutBefore,
@@ -1871,8 +1872,56 @@ function panelTexts(data: ProjectData, e: Expression, en: ReturnType<typeof fres
     state: (b ? b.state : "") || clean(e.continuity),
     transition: b?.transition,
     delivery: b?.delivery,
+    // 컷 설계 (Shot-X): what to read first, the cue carried over from the shot before
+    focus: data.mode === "storyboard" ? b?.focus || clean(e.shotPlan?.focus ?? "") : "",
+    bridge: data.mode === "storyboard" ? b?.bridge || clean(e.shotPlan?.bridge ?? "") : "",
   };
 }
+
+/**
+ * 컷 설계 for the image and video prompts (Shot-X, 2026-12-04): the shot size, what to read first, how the shot
+ * joins the one before and what it carries over. Null for older designs and character-by-character scenes.
+ */
+function shotPlanEn(data: ProjectData, e: Expression, t: ReturnType<typeof panelTexts>, first: boolean) {
+  const p = e.shotPlan;
+  if (data.mode !== "storyboard" || !hasShotPlan(p)) return null;
+  const kind: JoinKind | "" = !first && p.join && p.join !== "open" ? p.join : "";
+  // a reaction shot holds on the one who listens while the line is heard (J/L cut)
+  const speaker = beatActor(data, e).id;
+  const listener = p.join === "reaction" && p.subject && p.subject !== speaker && data.cast.some((c) => c.id === p.subject) ? p.subject : "";
+  return { kind, size: p.size, focus: t.focus, bridge: first ? "" : t.bridge, listener };
+}
+
+const fit = (t: string, max: number) => (max === Infinity ? clean(t) : clip(t, max) || clean(t).slice(0, max));
+
+/** Pictures: "Shot: medium close-up (chest up) — first read: … — stage the frame so this reads first …" */
+const shotLine = (plan: ReturnType<typeof shotPlanEn>) => {
+  if (!plan || (!plan.size && !plan.focus)) return "";
+  const focus = clean(plan.focus);
+  return `Shot: ${[plan.size && SHOT_SIZE_EN[plan.size], focus && `first read: ${noEndDot(focus)} — stage the frame so this reads first (big enough, not covered, the clearest contrast); everything else supports it`].filter(Boolean).join(" — ")}.`;
+};
+
+/** Pictures: "How this shot joins the one before: match on action: … — carried over: …" */
+const joinLine = (plan: ReturnType<typeof shotPlanEn>) => {
+  if (!plan || (!plan.kind && !plan.bridge)) return "";
+  const bridge = clean(plan.bridge);
+  return `How this shot joins the one before: ${[plan.kind && `${JOIN_SHORT_EN[plan.kind]}: ${JOIN_EN[plan.kind]}`, bridge && `carried over: ${noEndDot(bridge)}`].filter(Boolean).join(" — ")}.`;
+};
+
+/** Video, at the HARD CUT: " (match on action; carried over: …)" — the join's meaning is in the header once. */
+const cutNote = (plan: ReturnType<typeof shotPlanEn>, max: number) => {
+  if (!plan || (!plan.kind && !plan.bridge)) return "";
+  const bridge = max > 0 ? fit(plan.bridge, max) : "";
+  const parts = [plan.kind && JOIN_SHORT_EN[plan.kind], bridge && `carried over: ${noEndDot(bridge)}`].filter(Boolean);
+  return parts.length ? ` (${parts.join("; ")})` : "";
+};
+
+/** Video, under each shot: "Shot: close-up — first read: …." */
+const shotNote = (plan: ReturnType<typeof shotPlanEn>, max: number) => {
+  if (!plan || (!plan.size && !plan.focus)) return "";
+  const focus = max > 0 ? fit(plan.focus, max) : "";
+  return `Shot: ${[plan.size && SHOT_SIZE_SHORT_EN[plan.size], focus && `first read: ${noEndDot(focus)}`].filter(Boolean).join(" — ")}.`;
+};
 
 /** The "끝 / End" part of a hook-up state ("시작: … / 끝: …"), or the whole text when it has no such parts. */
 export function endState(state: string): string {
@@ -1965,6 +2014,7 @@ function buildStoryboardHandoffs(data: ProjectData, fixes: Record<string, string
   const multiShot = shots.length > 1;
   return data.expressions.map((e, i) => {
     const t = panelTexts(data, e, en);
+    const plan = shotPlanEn(data, e, t, data.acting.segments[0]?.expressionId === e.id);
     const shotNo = shots.findIndex((sh) => sh.includes(e.id)) + 1;
     const references = storyboardRefs(data);
     const sketchNo = e.sketchAssetId ? references.length + 1 : 0;
@@ -2005,6 +2055,7 @@ function buildStoryboardHandoffs(data: ProjectData, fixes: Record<string, string
       `The description below may list several steps of an action (look → prepare → act → contact → settle) and a camera move from a start to an end framing: draw only the single moment the action arrives at (its end pose), in one framing — do not draw each step or each framing as a separate picture, and do not draw anything that happens after the description ends.`,
       // the framing first: reference pictures pull toward their own composition (the scene picture is often this same moment)
       t.camera && `FRAMING OF THIS PANEL (follow it over every reference picture): ${sentence(t.camera)}`,
+      shotLine(plan),
       multiShot
         ? `All panels belong to ONE scene of ${shots.length} shots: the same world, lighting, characters and art style. This panel is in shot ${shotNo}${
             cuts.get(e.id) ? " and opens it with a hard cut — its own camera position and framing" : ""
@@ -2026,6 +2077,7 @@ function buildStoryboardHandoffs(data: ProjectData, fixes: Record<string, string
             : ". This panel is in the same shot: the camera has moved on to this panel's own framing, so the picture must look clearly different from that one (closer, wider or from another angle as described) — not the same composition again"
         }.`,
       prevEnd && `The previous panel (panel ${prevNo}) ended like this — start this moment from it: ${sentence(prevEnd)}`,
+      joinLine(plan),
       fix && `Corrections from the review of the previous version of this panel (fix all of these; keep everything else): ${sentence(fix.slice(0, 900))}`,
       (usesAnchor || usesPrev) &&
         "When a reference picture disagrees with this moment's description or continuity (an earlier costume or prop state, another place or time of day), the description and continuity win; faces, hair and body always come from the design sheets, and what each character wears follows this scene's costume and this panel's continuity.",
@@ -2038,7 +2090,9 @@ function buildStoryboardHandoffs(data: ProjectData, fixes: Record<string, string
       line &&
         (lineVo
           ? `${castName(data, beatActor(data, e).id)}'s line in this moment is a voice-over heard over the picture: every mouth stays closed or follows the acting above.`
-          : `${castName(data, beatActor(data, e).id)} is speaking in this moment (mouth open mid-word); everyone else keeps their mouth closed.`),
+          : plan?.listener
+            ? `This is ${castName(data, plan.listener)}'s reaction while ${castName(data, beatActor(data, e).id)}'s line is heard (off screen or from behind): ${castName(data, plan.listener)} listens with the mouth closed.`
+            : `${castName(data, beatActor(data, e).id)} is speaking in this moment (mouth open mid-word); everyone else keeps their mouth closed.`),
       data.expressionSetup.instruction && `Additional direction: ${clean(data.expressionSetup.instruction)}`,
       `Background: the world of the scene as in the references and the description (not an empty white background) unless the description says otherwise.`,
       `Staging: the faces, the hands and what they act on are clearly readable and not hidden behind bodies or props; hands drawn clearly with natural anatomy.`,
@@ -2100,6 +2154,7 @@ export function buildSketchHandoffs(data: ProjectData, fixes: Record<string, str
     const prevId = order[order.indexOf(e.id) - 1];
     const prev = prevId ? data.expressions.find((x) => x.id === prevId) : undefined;
     const start = startState(t.state) || (prev ? endState(panelTexts(data, prev, en).state) : "");
+    const plan = shotPlanEn(data, e, t, !prev);
     const fix = fixes[e.id]?.trim();
     const prompt = [
       `A rough sketch of one ${aspect} film frame: ONE single image of ONE moment that fills the whole frame — never a storyboard sheet, a grid, a contact sheet, a comic page or a sequence of small frames; exactly one camera view. Quick loose black pencil lines on a plain white background. Simple lines only — no colour, no shading, no grey fills, no texture, no rendering; readable poses, faces as simple shapes with eye lines, like a director's thumbnail — but every character's silhouette (size, hair length and shape, costume outline) and the props in their hands stay recognisable. No borders, no text, no arrows, no numbers.`,
@@ -2116,11 +2171,13 @@ export function buildSketchHandoffs(data: ProjectData, fixes: Record<string, str
       "Left and right: “screen-left / screen-right” (화면 왼쪽·오른쪽) are the viewer's sides. “Own right hand” (인물의 오른손) is the character's own body side: for someone facing the camera their own right hand is on screen-left, for someone facing away it is on screen-right. A prop stays in the hand the text names, panel after panel.",
       fix && `Corrections from the review of the previous sketch of this panel (fix these; keep everything else): ${sentence(clean(fix).slice(0, 900))}`,
       start && `Where this moment starts (it continues from the panel before — same positions, same hands on the same props): ${sentence(start)}`,
+      joinLine(plan),
       t.action ? `This moment: ${sentence(t.action)}` : "",
       endState(t.state) &&
         `The pose to draw (where this moment ends — hands, body position, props and costume exactly like this, e.g. an open hand stays open, a fist stays a fist, kneeling stays kneeling): ${sentence(endState(t.state))}`,
       t.camera &&
         `Camera: ${sentence(t.camera)} Draw one framing only (the framing at the key moment), at exactly this shot size — a close-up or medium close-up stays that tight, never widened to show more of the body.`,
+      shotLine(plan),
       `Keep the composition clear: main figures readable at this shot size, background as a few simple lines (horizon, walls, door, big props). A face is never drawn frontal in a horizontally symmetrical frame, and nobody looks into the lens from a symmetrical frame. Again: one single frame, not several panels.`,
     ]
       .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
@@ -2155,10 +2212,10 @@ function buildStoryboardFrame(data: ProjectData, expressionId: string, shot: Fra
 
 /** Caps per panel field, tried in order until the prompt fits (the last is used regardless). */
 const STORY_BUDGETS = [
-  { action: Infinity, camera: Infinity, state: Infinity, rules: 600, transition: 140, delivery: 180, features: 4, principles: 2 as const },
-  { action: 400, camera: 200, state: 200, rules: 450, transition: 100, delivery: 120, features: 4, principles: 2 as const },
-  { action: 250, camera: 140, state: 140, rules: 300, transition: 70, delivery: 50, features: 3, principles: 1 as const },
-  { action: 150, camera: 80, state: 90, rules: 200, transition: 0, delivery: 40, features: 2, principles: 0 as const },
+  { action: Infinity, camera: Infinity, state: Infinity, rules: 600, transition: 140, delivery: 180, features: 4, principles: 2 as const, cut: Infinity },
+  { action: 400, camera: 200, state: 200, rules: 450, transition: 100, delivery: 120, features: 4, principles: 2 as const, cut: 160 },
+  { action: 250, camera: 140, state: 140, rules: 300, transition: 70, delivery: 50, features: 3, principles: 1 as const, cut: 100 },
+  { action: 150, camera: 80, state: 90, rules: 200, transition: 0, delivery: 40, features: 2, principles: 0 as const, cut: 0 },
 ];
 
 function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "references", opts: { endFrame?: boolean }): VideoHandoff {
@@ -2226,6 +2283,22 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
   const anyVo = spoken.some((l) => isVoiceOver(l));
   const voOnly = speaking && spoken.every((l) => isVoiceOver(l));
 
+  // 컷 설계 (Shot-X): the joins used in this scene are explained once; each cut then only names its join
+  const plans = data.acting.segments.map((seg, k) => {
+    const e = data.expressions.find((x) => x.id === seg.expressionId);
+    return e ? shotPlanEn(data, e, panelTexts(data, e, en), k === 0) : null;
+  });
+  const kinds = [...new Set(plans.flatMap((p) => (p?.kind ? [p.kind] : [])))];
+  const cutGuide =
+    multiShot && plans.some(Boolean)
+      ? [
+          kinds.length && `Cut types used below: ${kinds.map((k) => `${JOIN_SHORT_EN[k]} = ${JOIN_EN[k]}`).join("; ")}.`,
+          plans.some((p) => p?.focus) && "“First read” names what each shot stages to read first: big enough, not covered, the clearest contrast.",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
+
   const beatsWith = (B: (typeof STORY_BUDGETS)[number], fixed = true) =>
     data.acting.segments.map((seg, k) => {
       const e = data.expressions.find((x) => x.id === seg.expressionId);
@@ -2239,9 +2312,16 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
       const delivery = fixed ? p?.delivery ?? "" : l?.delivery ?? "";
       const cut = (t: string, max: number) => (max === Infinity ? clean(t) : clip(t, max));
       const shotNo = shots.findIndex((sh) => sh.includes(seg.expressionId)) + 1;
+      // 컷 설계 (Shot-X): how the shot joins the one before, its size and what to read first
+      const plan = plans[k];
       return [
         `${k + 1}. ${fmtSec(seg.start)}–${fmtSec(seg.end)} seconds: panel ${panelNo(seg.expressionId)}${p?.title ? ` — ${p.title}` : ""}${multiShot && !onePerPanel ? ` (shot ${shotNo})` : ""}`,
-        multiShot && k > 0 && (cuts.get(seg.expressionId) ? "HARD CUT to a new shot here." : "Same shot: the camera moves on continuously from the previous panel, no cut."),
+        multiShot &&
+          k > 0 &&
+          (cuts.get(seg.expressionId)
+            ? `HARD CUT to a new shot here${cutNote(plan, B.cut)}.`
+            : "Same shot: the camera moves on continuously from the previous panel, no cut."),
+        shotNote(plan, B.cut),
         n && (conti ? `Composition, blocking and camera: as in ${n} (rough sketch).` : `Frame target: ${n}.`),
         cut(action, B.action) && `Action: ${sentence(cut(action, B.action))}`,
         cut(camera, B.camera) && `Camera: ${sentence(rig ? cut(camera, B.camera) : heldSteady(cut(camera, B.camera)))}`,
@@ -2251,9 +2331,13 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
           `Result pose: ${sentence(clip(endState(fixed ? p?.state ?? "" : e?.continuity ?? ""), 200) || endState(fixed ? p?.state ?? "" : e?.continuity ?? "").slice(0, 200))}`,
         !last && B.transition && cut(transition, B.transition) && `Into the next panel: ${sentence(cut(transition, B.transition))}`,
         l?.line.trim()
-          ? `${e ? castName(data, beatActor(data, e).id) : "The speaker"} ${isVoiceOver(l) ? "is heard in voice-over (heard over the picture, lips closed)" : "says exactly"} (${lang}): "${l.line}"${
-              B.delivery && cut(delivery, B.delivery) ? ` — ${cut(delivery, B.delivery)}` : ""
-            }`
+          ? `${e ? castName(data, beatActor(data, e).id) : "The speaker"} ${
+              isVoiceOver(l)
+                ? "is heard in voice-over (heard over the picture, lips closed)"
+                : plan?.listener
+                  ? `is heard (off screen or from behind) while the shot holds on ${castName(data, plan.listener)}'s reaction, mouth closed — says exactly`
+                  : "says exactly"
+            } (${lang}): "${l.line}"${B.delivery && cut(delivery, B.delivery) ? ` — ${cut(delivery, B.delivery)}` : ""}`
           : "Silent beat.",
       ]
         .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
@@ -2264,7 +2348,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
     [
       multiShot
         ? onePerPanel
-          ? `A ${data.acting.duration}-second animated sequence, ${data.video.aspectRatio}, in ${shots.length} shots — one shot per storyboard panel, each opening with a hard cut. Inside a shot the camera moves only as that panel's Camera line says, and the action plays out before the cut.`
+          ? `A ${data.acting.duration}-second animated sequence, ${data.video.aspectRatio}, in ${shots.length} shots — one shot per storyboard panel, each opening with a hard cut. Inside a shot the camera moves only as that panel's Camera line says, and the action plays out before the cut. Every cut shows something new (a clearly different size, viewpoint or subject) and carries on what came before: a movement continues from the phase it had reached, the same hand keeps the same prop, eyelines keep their direction and height.${cutGuide ? ` ${cutGuide}` : ""}`
           : `A ${data.acting.duration}-second animated scene, ${data.video.aspectRatio}, edited in ${shots.length} shots: ${shots.map((sh, i) => `shot ${i + 1} = ${rangeOf(sh)}`).join("; ")}. Cut ONLY where a beat says HARD CUT; inside a shot the camera travels continuously from one panel's framing to the next.`
         : `ONE single continuous shot with no cuts: a ${data.acting.duration}-second animated scene, ${data.video.aspectRatio}. The beats below follow storyboard panels — successive moments of this same shot; the camera travels continuously from one panel's framing to the next and never cuts.`,
       ...storyboardCastEn(data, en, B.features, B.features * 50),
@@ -2343,7 +2427,9 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
     constraintsExtra(constraints) +
     keepPainted(en.style ?? data.style, data.dimension).length +
     // the acting doctrine, the arc and frame zero are written once and never cut
-    ACTING_EN.length + FACES_IN_MOTION_EN.length + arcLine(en.arc).length + frameZero.length + COMPOSITION_EN.length;
+    ACTING_EN.length + FACES_IN_MOTION_EN.length + arcLine(en.arc).length + frameZero.length + COMPOSITION_EN.length +
+    // 컷 설계: the joins explained once, and each shot's join, size and first read
+    cutGuide.length + plans.filter(Boolean).length * 110;
   let prompt = "";
   for (const B of STORY_BUDGETS) {
     prompt = [headerWith(B), frameZero, beatsWith(B).join("\n\n"), directorBlock, constraints].filter(Boolean).join("\n\n");

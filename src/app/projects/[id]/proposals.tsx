@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { JOIN_LABEL, SHOT_SIZE_LABEL } from "@/lib/domain/cutting";
 import type { ActingOutT, CharacterOutT, DialogueOutT, ExpressionsOutT, SceneComposeOutT, SheetCheckOutT, StoryboardOutT, ActingCheckOutT } from "@/lib/ai/schemas";
 import { JOB_LABEL, type JobKind } from "@/lib/ai/schemas";
 import { composeStructure, applyActing, applyCharacter, applyComposition, applyDialogue, applyExpressions, applyStoryboard, storyboardAutoLength, applyTextFixes, applyActingFixes, type ActingFix, type CharacterField, type ComposeField } from "@/lib/domain/apply";
@@ -420,9 +421,17 @@ export function StoryboardProposal({ job, out }: { job: JobView; out: Storyboard
                 />
                 <span className="text-[14px] space-y-1">
                   <span className="block font-semibold">{i + 1}. {p.title}</span>
+                  {(p.role || p.reason) && (
+                    <span className="block rounded bg-[#f3f6ee] px-2 py-1">
+                      <strong>{p.role || "컷"}</strong>
+                      {p.reason ? ` — ${p.reason}` : ""}
+                      {p.focus && <span className="block text-muted">먼저 볼 것: {p.focus}</span>}
+                    </span>
+                  )}
                   <span className="block">{p.action}</span>
                   <span className="block text-muted">
-                    {i > 0 ? "✂ 새 쇼트 · " : ""}카메라: {p.camera}
+                    {i > 0 ? `✂ ${p.join && p.join !== "open" ? JOIN_LABEL[p.join] : "새 쇼트"}${p.bridge ? ` (단서: ${p.bridge})` : ""} · ` : ""}
+                    {p.size ? `${SHOT_SIZE_LABEL[p.size]} · ` : ""}카메라: {p.camera}
                   </span>
                   {p.state && <span className="block text-muted">연결: {p.state}</span>}
                   {speaker && <span className="block text-muted">말하는 인물: {castLabel(doc.data, speaker.id)}</span>}

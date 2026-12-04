@@ -58,6 +58,7 @@ import { ExpressionPackButton } from "../packs";
 import { EnglishBar } from "../prompt-tools";
 import { englishStale } from "@/lib/domain/english";
 import { estimateScenario } from "@/lib/domain/scenario";
+import { cutWarnings, JOIN_KINDS, JOIN_LABEL, SHOT_SIZES, SHOT_SIZE_LABEL, type ShotPlan } from "@/lib/domain/cutting";
 import { guideIssues } from "@/lib/domain/check";
 import { ACTION_ORDER_KO, HU_ITEMS_KO, MAX_PRINCIPLES, PRINCIPLES } from "@/lib/domain/principles";
 
@@ -939,28 +940,46 @@ function ShotStrip() {
   const d = doc.data;
   const shots = shotsOf(d);
   const no = (id: string) => d.expressions.findIndex((e) => e.id === id) + 1;
+  const plan = (id: string) => d.expressions.find((e) => e.id === id)?.shotPlan;
+  const warnings = cutWarnings(d);
   return (
     <div className="rounded-lg border border-line bg-white p-3 space-y-1" aria-label="쇼트 구성">
       <div className="flex flex-wrap items-center gap-1 text-[14px]">
-        {shots.map((sh, i) => (
-          <span key={i} className="inline-flex items-center gap-1">
-            {i > 0 && <span className="px-1 font-bold text-accent" title="컷 분할">✂</span>}
-            <span className="rounded-md border border-line bg-[#f7f8fa] px-2 py-1">
-              <span className="text-[12px] text-muted mr-1">쇼트 {i + 1}</span>
-              {sh.map((id, k) => (
-                <span key={id}>
-                  {k > 0 && <span className="text-muted"> → </span>}
-                  {no(id)}
+        {shots.map((sh, i) => {
+          const join = plan(sh[0])?.join;
+          const size = plan(sh[0])?.size;
+          return (
+            <span key={i} className="inline-flex items-center gap-1">
+              {i > 0 && (
+                <span className="px-1 font-bold text-accent" title={join && join !== "open" ? `컷 분할 — ${JOIN_LABEL[join]}` : "컷 분할"}>
+                  ✂{join && join !== "open" && <span className="ml-0.5 text-[11px] font-normal">{JOIN_LABEL[join].split(" — ")[0]}</span>}
                 </span>
-              ))}
+              )}
+              <span className="rounded-md border border-line bg-[#f7f8fa] px-2 py-1">
+                <span className="text-[12px] text-muted mr-1">쇼트 {i + 1}</span>
+                {sh.map((id, k) => (
+                  <span key={id}>
+                    {k > 0 && <span className="text-muted"> → </span>}
+                    {no(id)}
+                  </span>
+                ))}
+                {size && <span className="text-[11px] text-muted ml-1">{SHOT_SIZE_LABEL[size].split(" (")[0]}</span>}
+              </span>
             </span>
-          </span>
-        ))}
+          );
+        })}
       </div>
       <p className="field-help">
         하나의 시퀀스를 쇼트로 나눕니다: 컷(패널) 하나가 쇼트 하나이고, ✂ 에서 화면이 끊기고 새 쇼트가 시작됩니다. 쇼트 안의 카메라 이동은 그 컷의 ‘카메라’ 글에 시작 구도 → 끝
-        구도로 씁니다.
+        구도로 씁니다. 컷은 관객이 새로 알게 되는 것이 바뀌는 곳(비트)에서 나누고, 컷마다 이유·먼저 볼 대상·앞 컷과 잇는 방식을 정해 튀지 않게 잇습니다(컷 설계).
       </p>
+      {warnings.length > 0 && (
+        <ul className="notice notice-warn text-[14px] space-y-0.5" aria-label="점프 위험">
+          {warnings.map((w, k) => (
+            <li key={k}>{w.message}</li>
+          ))}
+        </ul>
+      )}
       {legacyJoins(d) > 0 && (
         <p className="notice notice-warn text-[14px]">
           이전 방식(한 쇼트에 패널 여러 장)으로 설계되어 앞 컷과 이어지는 컷이 {legacyJoins(d)}개 있습니다. 영상은 이제 컷마다 끊기고 새 쇼트가 시작되니, 카메라 글이 앞 컷에서
@@ -1021,6 +1040,7 @@ function PanelCard({ e, index }: { e: Expression; index: number }) {
         </figure>
       </div>
       <Field label="컷 제목" value={e.emotion} onChange={(v) => update({ emotion: v })} placeholder="예: 군중이 갈라지며 칼리엘라 등장" />
+      <ShotPlanFields e={e} first={index === 0} onChange={(shotPlan) => update({ shotPlan })} />
       <Field
         label="장면 묘사 (이 순간 화면 전체)"
         multiline
@@ -1057,6 +1077,80 @@ function PanelCard({ e, index }: { e: Expression; index: number }) {
       <Field label="메모 (팀용, 프롬프트에는 들어가지 않음)" value={e.notes} onChange={(v) => update({ notes: v })} />
       <EditCompletionBar c={done} />
     </li>
+  );
+}
+
+/**
+ * 컷 설계 (Shot-X): why this shot exists and how it joins the one before — written before the moment itself so a
+ * cut is made for what the audience learns, not for the next pose of the same action.
+ */
+function ShotPlanFields({ e, first, onChange }: { e: Expression; first: boolean; onChange: (p: ShotPlan) => void }) {
+  const { doc, canEdit } = useEditor();
+  const d = doc.data;
+  const p = e.shotPlan;
+  const set = (patch: Partial<ShotPlan>) => onChange({ ...p, ...patch });
+  const no = d.expressions.findIndex((x) => x.id === e.id) + 1;
+  const warnings = cutWarnings(d).filter((w) => w.panel === no);
+  return (
+    <div className="rounded-lg border border-line bg-[#f7f9f3] p-3 space-y-2" aria-label={`${no}번 컷 설계`}>
+      <div className="font-semibold text-[14px]">컷 설계 — 왜 여기서 자르고, 앞 컷과 무엇으로 잇는지</div>
+      <div className="grid sm:grid-cols-3 gap-2">
+        <div>
+          <label className="field-label" htmlFor={`join-${e.id}`}>연결 방식</label>
+          <select
+            id={`join-${e.id}`}
+            className="select"
+            disabled={!canEdit || first}
+            value={first ? "open" : p.join}
+            onChange={(ev) => set({ join: ev.target.value as ShotPlan["join"] })}
+          >
+            <option value="">(정하지 않음)</option>
+            {JOIN_KINDS.filter((k) => (first ? k === "open" : k !== "open")).map((k) => (
+              <option key={k} value={k}>{JOIN_LABEL[k]}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor={`size-${e.id}`}>샷 크기</label>
+          <select id={`size-${e.id}`} className="select" disabled={!canEdit} value={p.size} onChange={(ev) => set({ size: ev.target.value as ShotPlan["size"] })}>
+            <option value="">(정하지 않음)</option>
+            {SHOT_SIZES.map((k) => (
+              <option key={k} value={k}>{SHOT_SIZE_LABEL[k]}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor={`subject-${e.id}`}>주 대상</label>
+          <select id={`subject-${e.id}`} className="select" disabled={!canEdit} value={p.subject} onChange={(ev) => set({ subject: ev.target.value })}>
+            <option value="">공간·소품 (인물 아님)</option>
+            {d.cast.map((c) => (
+              <option key={c.id} value={c.id}>{castLabel(d, c.id)}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-2">
+        <Field label="쇼트의 역할" value={p.role} onChange={(v) => set({ role: v })} placeholder="예: 원인 인서트 / 반응 / 공간 소개 / 결과" />
+        <Field label="먼저 볼 대상 (하나)" value={p.focus} onChange={(v) => set({ focus: v })} placeholder="예: 샤리의 오른손과 손목" />
+      </div>
+      <Field
+        label="컷하는 이유 (이 컷에서 새로 알게 되는 것)"
+        value={p.reason}
+        onChange={(v) => set({ reason: v })}
+        placeholder="예: 큰 빛의 변화에서 몸이 떨어지는 직접 원인으로 관심을 옮긴다 (한 문장으로 못 쓰면 앞 컷에 묶으세요)"
+      />
+      {!first && (
+        <Field
+          label="이어 받을 단서 (앞 컷에서 이어지는 손·소품·시선 높이·진행 방향·소리)"
+          value={p.bridge}
+          onChange={(v) => set({ bridge: v })}
+          placeholder="예: 직전부터 갈기를 잡았던 오른손, 손목과 팔꿈치 방향"
+        />
+      )}
+      {warnings.map((w, k) => (
+        <p key={k} className="notice notice-warn text-[13px]">{w.message}</p>
+      ))}
+    </div>
   );
 }
 

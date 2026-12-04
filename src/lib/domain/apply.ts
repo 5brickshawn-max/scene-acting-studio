@@ -2,6 +2,7 @@
  * always an explicit user action; fields can be picked individually. */
 import { MAX_PRINCIPLES, principleOf } from "./principles";
 import { VIDEO_LIMIT_SECONDS } from "./scenario";
+import { JOIN_KINDS, SHOT_SIZES, type JoinKind, type ShotPlan, type ShotSize } from "./cutting";
 import type { ActingOutT, CharacterOutT, DialogueOutT, ExpressionsOutT, SceneComposeOutT, StoryboardOutT } from "@/lib/ai/schemas";
 import {
   MAX_EXPRESSIONS,
@@ -218,6 +219,7 @@ export function applyStoryboard(data: ProjectData, out: StoryboardOutT, indexes?
       principles: validPrinciples(o.principles) ?? prev.principles,
       // one panel per shot: every panel opens its own shot
       link: "cut",
+      shotPlan: shotPlanOf(data, o, i) ?? prev.shotPlan,
     });
   });
   // the scene's continuity rules come with a full design (a partial pick keeps the team's rules)
@@ -234,6 +236,24 @@ export function applyStoryboard(data: ProjectData, out: StoryboardOutT, indexes?
     if (out.scenario?.trim()) next = { ...next, expressionSetup: { ...next.expressionSetup, scene: out.scenario.trim() } };
   }
   return reopenFrom(next, 1);
+}
+
+/** 컷 설계 (Shot-X) of one proposed panel; null for a proposal made before the plan existed. */
+function shotPlanOf(data: ProjectData, o: StoryboardOutT["panels"][number], i: number): ShotPlan | null {
+  const has = [o.role, o.reason, o.focus, o.bridge].some((x) => typeof x === "string" && x.trim()) || o.join || o.size;
+  if (!has) return null;
+  const join = (JOIN_KINDS as readonly string[]).includes(o.join ?? "") ? (o.join as JoinKind) : "";
+  const size = (SHOT_SIZES as readonly string[]).includes(o.size ?? "") ? (o.size as ShotSize) : "";
+  return {
+    role: (o.role ?? "").trim(),
+    reason: (o.reason ?? "").trim(),
+    focus: (o.focus ?? "").trim(),
+    // the first shot opens the sequence: nothing comes before it
+    join: i === 0 ? "open" : join === "open" ? "" : join,
+    bridge: i === 0 ? "" : (o.bridge ?? "").trim(),
+    size,
+    subject: (o.subject && data.cast[o.subject - 1]?.id) || "",
+  };
 }
 
 /** The AI's storyboard sets the count and the length: the scene follows its scenario and the proposal is usable. */

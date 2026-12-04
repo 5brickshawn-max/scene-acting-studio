@@ -2,6 +2,7 @@ import { z } from "zod";
 import { FACING, GAZE, INTENSITY, PITCH, TILT } from "@/lib/domain/project";
 import { AI_FIX_TARGETS, type CheckTextFix } from "@/lib/domain/fixes";
 import { PRINCIPLE_KEYS } from "@/lib/domain/principles";
+import { JOIN_KINDS, SHOT_SIZES } from "@/lib/domain/cutting";
 
 /** 2-3 priority animation principles for one beat (the field guide's rule: not all eight). */
 const Principles = z
@@ -133,9 +134,25 @@ export const StoryboardOut = z.object({
     ),
   panels: z.array(
     z.object({
+      // 컷 설계 (Shot-X): written before the moment itself, so the cut is decided by its reason, not by the next pose
+      role: z.string().describe("쇼트의 역할, 짧게 (예: 공간 소개, 접촉, 깨달음, 반응, 원인 인서트, 결과, 관계 변화, 여운)"),
+      reason: z
+        .string()
+        .describe("컷하는 이유: 이 컷에서 관객이 새로 알게 되는 정보나 감정, 한 문장 (예: 큰 빛의 변화에서 몸이 떨어지는 직접 원인으로 관심을 옮긴다). 한 문장으로 쓸 수 없으면 앞 컷과 합칠 것"),
+      focus: z.string().describe("먼저 볼 대상 하나 (예: 샤리의 오른손과 손목, 대답하지 못하는 샤리의 얼굴) — 이 대상이 읽히는 크기·위치로 구도를 정함"),
+      join: z
+        .enum(JOIN_KINDS)
+        .describe(
+          "앞 컷과 이어지는 방식: open(첫 컷만) · action(동작 연결 — 같은 동작이 접점에서 이어짐) · eyeline(시선 연결 — 앞 컷 인물이 보는 대상) · reaction(반응 — 말·사건을 받는 사람) · insert(원인·의미를 가까이) · result(앞 컷 원인의 결과) · reestablish(바뀐 관계·자세를 넓게 다시) · time(시간 생략) · place(장소 이동) · jump(의도한 점프, 이유를 reason에)",
+        ),
+      bridge: z
+        .string()
+        .describe("이어 받을 단서: 앞 컷에서 이 컷으로 이어지는 것 — 같은 손·소품·지지 부위, 시선의 방향과 높이, 진행 방향, 이어지는 소리·대사 중 무엇이 두 컷을 잇는지 한 문장. 첫 컷은 빈 문자열"),
+      size: z.enum(SHOT_SIZES).describe("샷 크기: extreme_wide·wide·full(전신)·medium(허리 위)·medium_close(가슴 위)·close(얼굴)·extreme_close(눈·입)·insert(손·소품·접촉)"),
+      subject: z.number().int().describe("주 대상 인물 번호(1부터). 공간·소품이 주 대상이면 0"),
       title: z.string().describe("컷 제목, 짧게 25자 안팎 (예: 군중이 갈라지며 칼리엘라 등장). 초 단위 시간·카메라 설명은 쓰지 말 것"),
       action: z.string().describe("이 순간 화면 전체에서 일어나는 일: 누가 어디서 무엇을 하는지, 군중·소품, 표정과 자세의 핵심 (2~4문장)"),
-      camera: z.string().describe("이 컷의 카메라: 샷 크기·앵글·다음 컷까지의 움직임 (한 문장)"),
+      camera: z.string().describe("이 쇼트의 카메라: 샷 크기·앵글·높이, 쇼트 안에서 움직이면 그 한 가지 이동(시작 구도 → 끝 구도) (한 문장)"),
       state: z
         .string()
         .describe(
@@ -300,6 +317,10 @@ export const EnglishOut = z.object({
         .string()
         .describe("대사 말투, 영어 한 구절 (170자 이내): 크기(whisper/quiet/normal/loud), 강세 단어, 특정 단어에 맞춘 동작·시선(on \"word\" — action). 대사가 없으면 빈 문자열"),
       state: z.string().describe("스토리보드: 이 컷의 연결 상태(화면 위치·보는 방향·이동·의상/소품 상태·빛), 영어 한 문장 (220자 이내). 스토리보드가 아니면 빈 문자열"),
+      focus: z.string().describe("스토리보드: 이 컷에서 먼저 볼 대상, 영어 명사구 (80자 이내). 컷 설계가 없거나 스토리보드가 아니면 빈 문자열"),
+      bridge: z
+        .string()
+        .describe("스토리보드: 앞 컷에서 이 컷으로 이어 받는 단서(같은 손·소품, 시선의 방향과 높이, 진행 방향, 이어지는 소리), 영어 한 구절 (160자 이내). 첫 컷·컷 설계가 없을 때·스토리보드가 아니면 빈 문자열"),
       // 인물별 연기 방식의 연기 흐름 (Facial Acting Studio의 연기 시트, 2026-11-25). 스토리보드는 모두 빈 문자열
       mood: z.string().describe("인물별 연기: 이 표정의 감정 상태 이름, 영어 대문자 1~3단어 (예: BRACED FEAR). 스토리보드면 빈 문자열"),
       signs: z.string().describe("인물별 연기: 그 상태의 눈썹·이마·눈·몸의 보이는 표시, 영어 한 구절 (160자 이내). 스토리보드면 빈 문자열"),
@@ -391,7 +412,12 @@ export function consultSchemaFor(step: number, storyboard = false) {
 export type CharacterOutT = z.infer<typeof CharacterOut>;
 export type SceneComposeOutT = z.infer<typeof SceneComposeOut>;
 export type ExpressionsOutT = z.infer<typeof ExpressionsOut>;
-export type StoryboardOutT = z.infer<typeof StoryboardOut>;
+type StoryboardPanelT = z.infer<typeof StoryboardOut>["panels"][number];
+type ShotPlanKeys = "role" | "reason" | "focus" | "join" | "bridge" | "size" | "subject";
+/** A storyboard proposal; ones saved before the cut plan (Shot-X, 2026-12-04) have no plan fields. */
+export type StoryboardOutT = Omit<z.infer<typeof StoryboardOut>, "panels"> & {
+  panels: (Omit<StoryboardPanelT, ShotPlanKeys> & Partial<Pick<StoryboardPanelT, ShotPlanKeys>>)[];
+};
 export type SheetCheckOutT = z.infer<typeof SheetCheckOut>;
 export type ActingCheckOutT = z.infer<typeof ActingCheckOut>;
 export type DialogueOutT = z.infer<typeof DialogueOut>;
