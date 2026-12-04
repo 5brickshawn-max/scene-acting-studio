@@ -80,10 +80,10 @@ const beatOf = (p: string, mood: string) => p.split("\n\n").find((b) => b.includ
 describe("the team's head-turn guide (2026-12-04, as in Facial Acting Studio): place, arc, the turn before the face, brief blinks", () => {
   it("3. turns the head on an arc, the chin dipping or lifting by where it arrives", () => {
     expect(headTurnEn(DIRS[0], { facing: "left_3q", pitch: "down" })).toBe("");
-    expect(headTurnEn(DIRS[0], DIRS[1])).toBe("Head turn: on a low arc, the chin dipping as it turns and staying low; it lands before the face changes.");
-    expect(headTurnEn(DIRS[1], DIRS[2])).toBe("Head turn: on a high arc, the chin lifting as it turns; it lands before the face changes.");
+    expect(headTurnEn(DIRS[0], DIRS[1])).toBe("Head turn: on a low arc, the chin dipping as it turns and staying low; it settles before the face changes.");
+    expect(headTurnEn(DIRS[1], DIRS[2])).toBe("Head turn: on a high arc, the chin lifting as it turns; it settles before the face changes.");
     expect(headTurnEn(DIRS[1], { facing: "left_3q", pitch: "level" })).toBe(
-      "Head turn: on a low arc, the chin dipping a little through the middle of the turn and landing level; it lands before the face changes.",
+      "Head turn: on a low arc, the chin dipping a little through the middle of the turn and landing level; it settles before the face changes.",
     );
   });
 
@@ -95,16 +95,16 @@ describe("the team's head-turn guide (2026-12-04, as in Facial Acting Studio): p
     expect(p).toContain("DIRECTOR'S NOTES:");
     // 2. the head keeps its size and place through a turn and rests where it ends (the face no longer passes the front)
     expect(p).toContain(`${HEAD_TURN_EN}; an arm travels from the shoulder`);
-    expect(HEAD_TURN_EN).toContain("through the turn the head keeps its size and its place in the frame and comes to rest exactly where the turn ends");
+    expect(HEAD_TURN_EN).toContain("through the turn the head keeps its size and its place in the frame, starting slowly and slowing into rest where the turn ends");
     expect(p).not.toContain("the face passing the front");
     // 3. the arc of the turn on the beats whose head faces another way, after the picture
     expect(p.match(/\nHead turn: /g)).toHaveLength(2);
-    expect(beatOf(p, "OPEN GRIEF")).toMatch(/Expression target: [^\n]*\nHead turn: on a low arc, the chin dipping as it turns and staying low; it lands before the face changes\./);
-    expect(beatOf(p, "IRON RESOLVE")).toContain("Head turn: on a high arc, the chin lifting as it turns; it lands before the face changes.");
+    expect(beatOf(p, "OPEN GRIEF")).toMatch(/Expression target: [^\n]*\nHead turn: on a low arc, the chin dipping as it turns and staying low; it settles before the face changes\./);
+    expect(beatOf(p, "IRON RESOLVE")).toContain("Head turn: on a high arc, the chin lifting as it turns; it settles before the face changes.");
     expect(beatOf(p, "BRACED FEAR")).not.toContain("Head turn:");
     // 4. the one slow change lands the turn before the face changes
     expect(p).toContain(`Every change of expression plays very slowly. ${CHANGE_DEF_EN.slow}`);
-    expect(CHANGE_DEF_EN.slow).toContain("about two seconds, eyes first; a turn of the head lands before the face changes, the expression held while the head turns; then brows and lids, then mouth");
+    expect(CHANGE_DEF_EN.slow).toContain("Eyes first; a turn of the head settles before the face changes, the expression held while the head turns; then brows and lids, then mouth.");
     // 5. brief blinks, while the head is still
     expect(p).toContain(BREATH_BLINK_EN);
     expect(BREATH_BLINK_EN).toContain("natural blinks every few seconds, each one brief, the lids closed only for an instant, while the head is still;");
@@ -120,7 +120,7 @@ describe("the team's head-turn guide (2026-12-04, as in Facial Acting Studio): p
     const h = buildVideoHandoff(d);
     expect(h.prompt).not.toContain("DIRECTOR'S NOTES:");
     expect(h.prompt).toContain(
-      "Stay alive between and during the lines (breathing, brief blinks while the head is still, small head and shoulder accents). Each expression change is acted, not morphed: it rides on a physical action (a breath, a hand passing the face, a turn of the head that lands before the face changes, or a blink while the head is still) and steps through in-between poses.",
+      "Stay alive between and during the lines (breathing, brief blinks while the head is still, small head and shoulder accents). Each expression change is acted, not morphed: it rides on a physical action (a breath, a hand passing the face, a turn of the head that settles before the face changes, or a blink while the head is still) and steps through in-between poses, the hand arriving last and settling, the loose ends trailing behind and settling.",
     );
     expect(h.prompt).toContain(`${HEAD_TURN_EN}.`);
     expect(h.prompt.match(/\nHead turn: /g)).toHaveLength(2);
@@ -141,7 +141,9 @@ describe("the team's head-turn guide (2026-12-04, as in Facial Acting Studio): p
   });
 
   it("puts the same into the storyboard's FACES IN MOTION line", () => {
-    expect(FACES_IN_MOTION_EN).toContain("part by part (eyes first; a turn of the head lands before the face changes; then brows and lids, then mouth)");
+    expect(FACES_IN_MOTION_EN).toContain("part by part (eyes first; a turn of the head settles before the face changes; then brows and lids, then mouth)");
+    expect(FACES_IN_MOTION_EN).toContain("led by a breath, the body leaving the old pose slowly and slowing again into the new one");
+    expect(FACES_IN_MOTION_EN).toContain("the hand arriving last and settling and the loose ends trailing behind and settling");
     expect(FACES_IN_MOTION_EN).toContain(`${HEAD_TURN_EN}.`);
     expect(FACES_IN_MOTION_EN).toContain("blinks are brief, the lids closed only for an instant, while the head is still;");
   });
@@ -154,6 +156,25 @@ describe("the team's head-turn guide (2026-12-04, as in Facial Acting Studio): p
     expect(run).toContain("고개가 돌아가면 고개가 먼저 돌아 자리 잡은 뒤 얼굴이 바뀝니다");
     expect(run).toContain("깜빡임(짧게, 고개가 멈춰 있을 때. 고개가 도는 동안에는 깜빡이지 않음)");
     expect(readFileSync("src/lib/ai/schemas.ts", "utf-8")).toContain("고개가 돌면 고개가 먼저 자리 잡은 뒤 얼굴이 바뀜");
+  });
+
+  it("connects the poses with the 8원칙 again, in words the model sees (Facial Acting Studio, 바헬 v46)", () => {
+    for (const w of [
+      "led by a breath and a small dip of the shoulders",
+      "the body leaves the old pose slowly, travels through in-between poses and slows again as it arrives in the new one",
+      "the shoulder before the elbow before the hand, the hand arriving last and settling",
+      "hair ends, cloth and cord trail behind and settle after the body has stopped",
+    ])
+      expect(CHANGE_DEF_EN.slow).toContain(w);
+    expect(HEAD_TURN_EN).toContain("starting slowly and slowing into rest where the turn ends");
+    expect(HEAD_TURN_EN).not.toContain("exactly");
+    const h = buildVideoHandoff(scene());
+    expect(h.prompt).toContain(CHANGE_DEF_EN.slow);
+    expect(h.prompt.length).toBeLessThanOrEqual(h.lengthTarget);
+    expect(h.prompt).toContain("Keep visible: thick crimson rope braids.");
+    // the studio block's stepped cadence asks for no smooth interpolation: the app's own words never ease
+    for (const s of [CHANGE_DEF_EN.slow, HEAD_TURN_EN, FACES_IN_MOTION_EN]) expect(s).not.toMatch(/eas(?:e|es|ed|ing)\b|smooth/i);
+    expect(ACTING_PRINCIPLES).toContain("천천히 출발해 도착한 자리에 천천히 안착합니다");
   });
 
   it("says it all as what is seen: no prohibition, no speed-up, and the change stays the slow one", () => {
