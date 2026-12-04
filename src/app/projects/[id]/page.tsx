@@ -13,8 +13,8 @@ export const dynamic = "force-dynamic";
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { ctx, email } = await getCtx();
-  if (!ctx) return <NoAccess email={email} />;
+  const { ctx, email, down } = await getCtx();
+  if (!ctx) return <NoAccess email={email} down={down} />;
   const sb = await supabaseServer();
 
   const { data: project } = await sb.from("projects").select("id, workspace_id, current_version").eq("id", id).maybeSingle();

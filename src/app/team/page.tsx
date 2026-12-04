@@ -14,8 +14,8 @@ function startOfTodayKST() {
 }
 
 export default async function TeamPage() {
-  const { ctx, email } = await getCtx();
-  if (!ctx) return <NoAccess email={email} />;
+  const { ctx, email, down } = await getCtx();
+  if (!ctx) return <NoAccess email={email} down={down} />;
   const sb = await supabaseServer();
   const [{ data: members }, { data: ws }, { data: jobs }, { data: assets }] = await Promise.all([
     sb.from("workspace_members").select("email, role, user_id, created_at").eq("workspace_id", ctx.workspaceId).order("created_at"),

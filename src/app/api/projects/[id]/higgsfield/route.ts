@@ -7,8 +7,8 @@ import { poll, pollUntilDone, quote, start, type GenSpec } from "@/lib/higgsfiel
 export const maxDuration = 300;
 
 async function guard(projectId: string) {
-  const { ctx } = await getCtx();
-  if (!ctx) return { error: NextResponse.json({ error: "작업함 권한이 없습니다." }, { status: 403 }) };
+  const { ctx, down } = await getCtx();
+  if (!ctx) return { error: down ? NextResponse.json({ error: "로그인·데이터 서버(Supabase)가 응답하지 않습니다. 잠시 후 다시 시도하세요." }, { status: 503 }) : NextResponse.json({ error: "작업함 권한이 없습니다." }, { status: 403 }) };
   const { data: p } = await supabaseAdmin().from("projects").select("workspace_id").eq("id", projectId).maybeSingle();
   if (!p || p.workspace_id !== ctx.workspaceId)
     return { error: NextResponse.json({ error: "작업을 찾을 수 없습니다." }, { status: 404 }) };

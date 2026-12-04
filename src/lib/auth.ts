@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { supabaseServer } from "@/lib/supabase/server";
+import { AUTH_WAIT_MS, checkSession } from "@/lib/supabase/session-check";
 
 export type Role = "admin" | "editor" | "reviewer";
 
@@ -16,23 +17,27 @@ export type Ctx = {
  * Cached per request; the JWT is verified locally (getClaims) instead of asking
  * the auth server every time.
  */
-export const getCtx = cache(async (): Promise<{ ctx: Ctx | null; email: string | null }> => {
+export const getCtx = cache(async (): Promise<{ ctx: Ctx | null; email: string | null; down: boolean }> => {
   const sb = await supabaseServer();
-  const { data: claims } = await sb.auth.getClaims();
-  const c = claims?.claims;
-  const user = c?.sub ? { id: c.sub, email: (c.email as string | undefined) ?? undefined } : null;
-  if (!user) return { ctx: null, email: null };
-  const { data } = await sb
+  // `down`: Supabase did not answer — not the same as being signed out or not in the team
+  const session = await checkSession(sb);
+  if (session.state === "down") return { ctx: null, email: null, down: true };
+  if (session.state === "none") return { ctx: null, email: null, down: false };
+  const user = { id: session.id, email: session.email ?? undefined };
+  const { data, error } = await sb
     .from("workspace_members")
     .select("workspace_id, role, workspaces(name)")
     .eq("user_id", user.id)
     .order("created_at")
     .limit(1)
+    .abortSignal(AbortSignal.timeout(AUTH_WAIT_MS * 2))
     .maybeSingle();
-  if (!data) return { ctx: null, email: user.email ?? null };
+  if (error) return { ctx: null, email: user.email ?? null, down: true };
+  if (!data) return { ctx: null, email: user.email ?? null, down: false };
   const ws = data.workspaces as unknown as { name: string } | null;
   return {
     email: user.email ?? null,
+    down: false,
     ctx: {
       userId: user.id,
       email: user.email ?? "",

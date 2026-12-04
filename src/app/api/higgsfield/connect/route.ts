@@ -5,8 +5,8 @@ import { chooseWorkspace, disconnect, finishLogin, getConnection, listWorkspaces
 
 /** Connection status — any member may see whether Higgsfield is connected (never the tokens). */
 export async function GET() {
-  const { ctx } = await getCtx();
-  if (!ctx) return NextResponse.json({ error: "권한이 없습니다." }, { status: 403 });
+  const { ctx, down } = await getCtx();
+  if (!ctx) return down ? NextResponse.json({ error: "로그인·데이터 서버(Supabase)가 응답하지 않습니다. 잠시 후 다시 시도하세요." }, { status: 503 }) : NextResponse.json({ error: "권한이 없습니다." }, { status: 403 });
   const c = await getConnection(ctx.workspaceId);
   const connected = Boolean(c?.access_token);
   let workspaces = null;
@@ -35,7 +35,8 @@ const Body = z.discriminatedUnion("action", [
 
 /** Admin-only connection management. */
 export async function POST(req: NextRequest) {
-  const { ctx } = await getCtx();
+  const { ctx, down } = await getCtx();
+  if (!ctx && down) return NextResponse.json({ error: "로그인·데이터 서버(Supabase)가 응답하지 않습니다. 잠시 후 다시 시도하세요." }, { status: 503 });
   if (!ctx || ctx.role !== "admin") return NextResponse.json({ error: "관리자만 Higgsfield를 연결할 수 있습니다." }, { status: 403 });
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "요청 형식이 올바르지 않습니다." }, { status: 400 });

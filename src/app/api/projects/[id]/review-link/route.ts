@@ -12,8 +12,8 @@ const Body = z.discriminatedUnion("action", [
 /** Make a read-only review link for this project, or cancel all of its links. Editors and admins only. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { ctx } = await getCtx();
-  if (!ctx) return NextResponse.json({ error: "작업함 권한이 없습니다." }, { status: 403 });
+  const { ctx, down } = await getCtx();
+  if (!ctx) return down ? NextResponse.json({ error: "로그인·데이터 서버(Supabase)가 응답하지 않습니다. 잠시 후 다시 시도하세요." }, { status: 503 }) : NextResponse.json({ error: "작업함 권한이 없습니다." }, { status: 403 });
   if (!canEdit(ctx.role)) return NextResponse.json({ error: "검토자는 검토용 링크를 만들 수 없습니다." }, { status: 403 });
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "요청 형식이 올바르지 않습니다." }, { status: 400 });

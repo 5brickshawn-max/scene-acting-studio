@@ -8,8 +8,8 @@ import { ProjectList, type ProjectRow } from "./project-list";
 export const dynamic = "force-dynamic";
 
 export default async function ProjectsPage() {
-  const { ctx, email } = await getCtx();
-  if (!ctx) return <NoAccess email={email} />;
+  const { ctx, email, down } = await getCtx();
+  if (!ctx) return <NoAccess email={email} down={down} />;
   const sb = await supabaseServer();
   const { data } = await sb
     .from("projects")

@@ -8,8 +8,8 @@ import { supabaseServer } from "@/lib/supabase/server";
 /** Builds the Higgsfield hand-off prompt server-side from the latest saved version. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { ctx } = await getCtx();
-  if (!ctx) return NextResponse.json({ error: "작업함 권한이 없습니다." }, { status: 403 });
+  const { ctx, down } = await getCtx();
+  if (!ctx) return down ? NextResponse.json({ error: "로그인·데이터 서버(Supabase)가 응답하지 않습니다. 잠시 후 다시 시도하세요." }, { status: 503 }) : NextResponse.json({ error: "작업함 권한이 없습니다." }, { status: 403 });
   const kind = req.nextUrl.searchParams.get("kind");
 
   const sb = await supabaseServer(); // RLS: members only
