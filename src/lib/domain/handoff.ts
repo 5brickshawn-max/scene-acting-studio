@@ -39,6 +39,7 @@ import {
   PITCH_LABEL,
   TILT_LABEL,
   type Dimension,
+  type Direction,
   type Expression,
   type Facing,
   type Gaze,
@@ -1017,9 +1018,10 @@ export const VIDEO_PROMPT_TARGET = 3500;
 /**
  * With the acting written as states (영어 정리's acting part, from Facial Acting Studio 2026-11-25): the director's
  * notes, a state and an ordered action per beat. The facial app's target for the same prompt is 7,100 with its
- * 500-character constraints; the studio block here is counted apart (constraintsExtra).
+ * 500-character constraints; the studio block here is counted apart (constraintsExtra). +360 for the head-turn
+ * notes (2026-12-04, as in Facial Acting Studio), so they take no room from the design.
  */
-export const VIDEO_PROMPT_TARGET_ACTING = 6600;
+export const VIDEO_PROMPT_TARGET_ACTING = 6960;
 /** Added to that target for each beat past three, each beat's face line, each beat that names the speed of its change, each beat without a picture. */
 export const EXTRA_PER_BEAT = 350;
 export const FACE_LINE_ROOM = 180;
@@ -1033,16 +1035,52 @@ export const GROUP_NOTES_ROOM = 500;
  * after the first carries only the short mark. A sudden feeling takes its force from the body afterwards.
  */
 export const CHANGE_DEF_EN = {
-  slow: "SLOW CHANGE: about two seconds, eyes first, then brows and lids, then mouth, stepping through in-between poses into the next expression.",
+  slow: "SLOW CHANGE: about two seconds, eyes first; a turn of the head lands before the face changes, the expression held while the head turns; then brows and lids, then mouth, stepping through in-between poses into the next expression.",
 } as const;
 export const CHANGE_EN = {
   slow: "SLOW CHANGE.",
 } as const;
 /** How a sudden feeling (shock, anger, resolve) reads when the face itself changes slowly. */
 export const SUDDEN_FEELING_EN = "A sudden feeling (shock, anger, resolve) takes its force from a big body action once the face has changed.";
-/** Said in the director's notes, whatever the constraints block holds (Facial Acting Studio 2026-11-23/24). */
+/**
+ * How the head turns (2026-12-04, the team's head-turn guide, measured on v2 to v10 of one character in MAGI-2,
+ * Seedance 2.5 and Kling 4.0; Facial Acting Studio the same day): in place on the neck, on an arc with the chin
+ * dipping or lifting, so no frame passes a level, square-on front (the face and the hair are redrawn there); the
+ * head keeps its size and its place in the frame and comes to rest where the turn ends (models read "overshoot" as
+ * the head's place and threw the head aside and back: 13.7% of the frame, and 4.5% once the place was held).
+ */
+export const HEAD_TURN_EN =
+  "When the head turns, it turns in place on the neck along an arc, the chin dipping or lifting as it goes, and the shoulders follow; through the turn the head keeps its size and its place in the frame and comes to rest exactly where the turn ends, the face settling on a turned angle";
+const ARM_TRAVEL_EN = "an arm travels from the shoulder through the elbow and wrist along one unbroken path, the hand staying in view";
+/**
+ * A beat whose lead's head faces another way than in the beat before: the arc of its turn, from where the chin
+ * arrives (the guide: a chin-down arrival dips through the turn, a chin-up one lifts; a level one dips through the
+ * middle), and the turn landing before the face changes.
+ */
+export function headTurnEn(from: Pick<Direction, "facing"> | undefined, to: Pick<Direction, "facing" | "pitch"> | undefined): string {
+  if (!from || !to || from.facing === to.facing) return "";
+  const arc = {
+    down: "on a low arc, the chin dipping as it turns and staying low",
+    up: "on a high arc, the chin lifting as it turns",
+    level: "on a low arc, the chin dipping a little through the middle of the turn and landing level",
+  }[to.pitch];
+  return `Head turn: ${arc}; it lands before the face changes.`;
+}
+/** Added to the length target for each beat whose head turns from the beat before (its arc; 2026-12-04). */
+export const TURN_ROOM = 110;
+/**
+ * Added once to the cast prompt of the earlier structure (no acting states) for the head-turn notes it carries in
+ * every prompt (the turn's arc and place, the turn landing before the face changes, brief blinks while the head is
+ * still), so they take no room from the design. The storyboard prompt counts its FACES IN MOTION line itself.
+ */
+export const HEAD_TURN_NOTES_ROOM = 380;
+/**
+ * Said in the director's notes, whatever the constraints block holds (Facial Acting Studio 2026-11-23/24). Blinks
+ * brief and while the head is still (2026-12-04, the team's head-turn guide: MAGI-2 drew a blink as the eyes closed
+ * for 0.3 to 0.5 s, and a blink during a turn redraws the face).
+ */
 export const BREATH_BLINK_EN =
-  "BREATH, BLINKS AND EYES, the whole time: chest and shoulders rise and fall with each breath, a breath in before each line; natural blinks every few seconds; the eyes often move on their own while the head stays still, and the gaze wavers when the feeling does. Eyes and head move unevenly, like a person: each look or turn lands somewhere new, in its own time; one that comes back settles at a different height or tilt than where it left.";
+  "BREATH, BLINKS AND EYES, the whole time: chest and shoulders rise and fall with each breath, a breath in before each line; natural blinks every few seconds, each one brief, the lids closed only for an instant, while the head is still; the eyes often move on their own while the head stays still, and the gaze wavers when the feeling does. Eyes and head move unevenly, like a person: each look or turn lands somewhere new, in its own time; one that comes back settles at a different height or tilt than where it left.";
 /** After the features to keep, when one of them is one-sided. */
 const SAME_SIDE_EN = "A feature on one side stays on the character's own same side at every head angle.";
 const FACE_ASYM_VIDEO_EN =
@@ -1404,10 +1442,20 @@ export function buildVideoHandoff(
     return `${multi ? "Frame" : "Expression"} from this text (the text is this beat's reference): ${face ? `${sentence(noEndDot(face))} ` : ""}Head ${head.join(", ")}; ${GAZE_EN[d.gaze]}; body ${FACING_EN[d.body]}.`;
   };
 
+  // a turn counts only when the same character leads both beats (a new lead is another face, not a turn)
+  const turnInto = (k: number) => {
+    if (k === 0) return "";
+    const from = byId.get(data.acting.segments[k - 1].expressionId)?.e;
+    const to = byId.get(data.acting.segments[k].expressionId)?.e;
+    return from && to && beatActor(data, from).id === beatActor(data, to).id ? headTurnEn(from.direction, to.direction) : "";
+  };
+  const turns = data.acting.segments.filter((_, k) => turnInto(k)).length;
   /** `fixed` = the texts for the model (English where fresh, reconciled); otherwise the team's original wording (for the summary). */
   const beatsWith = (L: Budget | Limits, fixed = true) =>
     data.acting.segments.map((seg, k) => {
       const original = byId.get(seg.expressionId)?.e;
+      // the arc of the lead's head turn into this beat (the head-turn guide, 2026-12-04); the team's view keeps its own words
+      const turn = fixed ? turnInto(k) : "";
       const l = lineFor(seg.expressionId);
       const n = refNo(seg.expressionId);
       const time = `${k + 1}. ${fmtSec(seg.start)}–${fmtSec(seg.end)} seconds`;
@@ -1450,6 +1498,7 @@ export function buildVideoHandoff(
             .join(" ")}`,
           eb.facework && `Face: ${sentence(noEndDot(eb.facework))}`,
           n ? `${multi ? "Frame" : "Expression"} target: ${n}${multi ? "" : lensHead(original.direction)}.` : textTarget(original, k, eb.face),
+          turn,
           principleLine(original, "principles" in L ? L.principles : 2),
           ...reactionLines(L),
           l?.line ? `${says(l.line)}${eb.delivery ? ` — ${eb.delivery}` : ""}` : "Wordless beat: acting in full; only breath and natural sounds are heard.",
@@ -1470,6 +1519,7 @@ export function buildVideoHandoff(
           `${time}: ${who ? `${who} — ` : ""}${eb.emotion || original.emotion || "expression"}`,
           target,
           `${who ? `${who} acts` : "Acting"} (${INTENSITY_EN[original.intensity]}): ${acting.join(" ")}`,
+          turn,
           principleLine(original, "principles" in L ? L.principles : 2),
           ...reactionLines(L),
           l?.line ? `${says(l.line)}${eb.delivery ? ` — ${eb.delivery}` : ""}` : "Silent beat.",
@@ -1487,6 +1537,7 @@ export function buildVideoHandoff(
         `${time}: ${who ? `${who} — ` : ""}${e?.emotion || "expression"}`,
         target,
         `${who ? `${who} acts` : "Acting"}: ${acting}${move ? ` 다음 표정으로: ${move}.` : ""}`,
+        turn,
         principleLine(original, "principles" in L ? L.principles : 2),
         ...reactionLines(L),
         l?.line ? `${says(l.line)}${how ? ` — ${how}` : ""}` : "Silent beat.",
@@ -1592,7 +1643,9 @@ export function buildVideoHandoff(
       arcLine(en.arc),
       ACTING_EN,
       multi ? FACE_ANGLE_EN.replace("the head is", "every head is").replace("so the face reads", "so each face reads") : FACE_ANGLE_EN,
-      `Stay alive between and during the lines (breathing, blinks, small head and shoulder accents). Each expression change is acted, not morphed: it rides on a physical action (a blink, a breath, a small head turn or a hand passing the face) and steps through in-between poses.`,
+      // the head-turn guide (2026-12-04): the turn lands before the face changes, on an arc, the head in its place;
+      // blinks brief and while the head is still
+      `Stay alive between and during the lines (breathing, brief blinks while the head is still, small head and shoulder accents). Each expression change is acted, not morphed: it rides on a physical action (a breath, a hand passing the face, a turn of the head that lands before the face changes, or a blink while the head is still) and steps through in-between poses. ${HEAD_TURN_EN}.`,
     ]
       .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
       .join("\n");
@@ -1648,7 +1701,8 @@ export function buildVideoHandoff(
         : "The face shape, eye shape, nose, hairline and body proportions stay identical in every beat; only the expression muscles (brows, eyelids, mouth) and the pose change. The eyes stay a natural, moderate size.",
       `Forehead and brows always active and matched to each state, ${FACE_ASYM_VIDEO_EN}, the whole face and the eyes alive.`,
       "ORDER RULE: whenever the head or the body moves, the eyes go first, then the head, then the body, one after another; the eyes land on the new target before the chin and shoulders follow.",
-      "Each expression change rides on a physical action (a blink, a breath, a move of the shoulders or a hand passing the face).",
+      // a blink only while the head is still (2026-12-04, the head-turn guide: a blink during a turn redraws the face)
+      "Each expression change rides on a physical action (a breath, a move of the shoulders, a hand passing the face, or a blink while the head is still).",
       B.enEyeline && acting?.eyeline && `EYELINE: ${noEndDot(acting.eyeline)}; each look lands and rests a moment.`,
       BREATH_BLINK_EN,
       multi && "Everyone in frame is live: whoever is listening keeps reacting with the eyes, brows, breath and a body action of their own.",
@@ -1661,12 +1715,11 @@ export function buildVideoHandoff(
     refs.some((r) => r.role === "expression")
       ? `CONTINUITY: the ${multi ? "frame" : "expression"} references show what each moment becomes; the body gets there by real movement through its joints, the way a person moves.`
       : "CONTINUITY: the body gets from one beat to the next by real movement through its joints, the way a person moves.",
-    hands
-      ? "When the head turns, it turns on the neck and the shoulders follow, the face passing the front and settling on a turned angle; an arm travels from the shoulder through the elbow and wrist along one unbroken path, the hand staying in view."
-      : "When the head turns, it turns on the neck and the shoulders follow, the face passing the front and settling on a turned angle.",
+    // the head turns in place on an arc, chin dipping or lifting, and holds its place (2026-12-04, the head-turn guide)
+    `${HEAD_TURN_EN}${hands ? `; ${ARM_TRAVEL_EN}` : ""}.`,
     changes
       ? `Every change of expression plays very slowly. ${CHANGE_DEF_EN.slow} ${SUDDEN_FEELING_EN} Each new expression reads for a breath before the next move.`
-      : `Every change of expression plays very slowly: about two seconds, one part at a time — eyes, then brows and lids, then mouth — stepping through in-between poses, the head travelling on an arc around the neck. ${SUDDEN_FEELING_EN} Each new expression lands and reads for a breath before the next move.`,
+      : `Every change of expression plays very slowly: about two seconds, one part at a time — eyes first; a turn of the head lands before the face changes; then brows and lids, then mouth — stepping through in-between poses, the head travelling on an arc around the neck. ${SUDDEN_FEELING_EN} Each new expression lands and reads for a breath before the next move.`,
     cameraMove || endFrame
       ? `${multi ? "The characters' sizes, proportions and costumes" : "The character's size, proportions and costume"} stay the same; the framing changes only with the camera as described${
           hands ? "; a gesture toward the viewer stays at arm's length, level with the body" : ""
@@ -1774,9 +1827,10 @@ export function buildVideoHandoff(
       EXTRA_PER_BEAT * Math.max(0, data.acting.segments.length - 3) +
       FACE_LINE_ROOM * faceLines +
       CHANGE_ROOM * changes +
-      (source === "references" ? NO_PICTURE_ROOM * noPicture : 0)
+      (source === "references" ? NO_PICTURE_ROOM * noPicture : 0) +
+      TURN_ROOM * turns
     : (enBeats.size ? VIDEO_PROMPT_TARGET_EN : VIDEO_PROMPT_TARGET) + perCharacter + constraintsExtra(constraints) + keepPainted(styleText, data.dimension).length +
-      ACTING_EN.length + arcLine(en.arc).length + FACE_ANGLE_EN.length;
+      ACTING_EN.length + arcLine(en.arc).length + FACE_ANGLE_EN.length + HEAD_TURN_NOTES_ROOM + TURN_ROOM * turns;
   let prompt = "";
   if (asStates)
     for (const B of ACT_BUDGETS) {
@@ -1898,10 +1952,11 @@ export const ACTING_EN =
  * The acting rules of Facial Acting Studio that hold in any mode (2026-11-25), for the storyboard prompt: a calm
  * head with the body carrying the size, a change of face always very slow (a medium speed melts it), breath and
  * blinks with eyes that move on their own and land somewhere new, each hand keeping its job and its arm.
- * Written once per prompt, with no prohibition of its own.
+ * Written once per prompt, with no prohibition of its own. With the head-turn guide (2026-12-04): a turn of the
+ * head lands before the face changes, on an arc and in its place, and blinks are brief and while the head is still.
  */
 export const FACES_IN_MOTION_EN =
-  "FACES IN MOTION: a calm head and hair, the size of the acting carried by the shoulders, torso and arms. Every change of a face plays very slowly, about two seconds, part by part (eyes, then brows and lids, then mouth), through real in-between steps, each new expression read for a breath; a sudden feeling takes its force from a big body action once the face has changed. Chest and shoulders rise and fall with each breath; the eyes often move on their own while the head stays still, and a look or turn that comes back settles at a different height or tilt than where it left. A hand keeps its job from one panel to the next, each hand joined to its own arm.";
+  `FACES IN MOTION: a calm head and hair, the size of the acting carried by the shoulders, torso and arms. Every change of a face plays very slowly, about two seconds, part by part (eyes first; a turn of the head lands before the face changes; then brows and lids, then mouth), through real in-between steps, each new expression read for a breath; a sudden feeling takes its force from a big body action once the face has changed. ${HEAD_TURN_EN}. Chest and shoulders rise and fall with each breath; blinks are brief, the lids closed only for an instant, while the head is still; the eyes often move on their own while the head stays still, and a look or turn that comes back settles at a different height or tilt than where it left. A hand keeps its job from one panel to the next, each hand joined to its own arm.`;
 
 /**
  * The team's composition rule (storyboard): a face is never frontal in a horizontally symmetrical frame, and
@@ -2314,7 +2369,7 @@ function buildStoryboardVideo(data: ProjectData, source: "start_frame" | "refere
       arcLine(en.arc),
       ACTING_EN,
       FACES_IN_MOTION_EN,
-      `Everyone stays alive between the panels (breathing, blinks, small weight shifts); every change ${multiShot ? "inside a shot " : ""}is acted through a physical action and in-between poses. Each action reads in order: look, prepare, act, contact, settle; the result pose holds long enough to read.${
+      `Everyone stays alive between the panels (breathing, brief blinks while the head is still, small weight shifts); every change ${multiShot ? "inside a shot " : ""}is acted through a physical action and in-between poses. Each action reads in order: look, prepare, act, contact, settle; the result pose holds long enough to read.${
         multiShot ? " Across a cut, the characters, costumes, world and light stay the same." : ""
       }`,
       COMPOSITION_EN,
