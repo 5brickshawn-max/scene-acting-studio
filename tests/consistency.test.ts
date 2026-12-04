@@ -467,3 +467,56 @@ describe("a change of expression is always slow: 2 s before the line from the se
     expect(len[1]).toBeGreaterThan(len[0]);
   });
 });
+
+describe("length and shot count from the scenario (storyboard, automatic by default)", () => {
+  it("reads lines, pauses, action and time codes into a length and a shot count", async () => {
+    const { estimateScenario } = await import("@/lib/domain/scenario");
+    const scene = [
+      "S#4 - 계곡 너머의 허공",
+      "두 사람이 허공에 떠 있다. 물방울이 지나간다.",
+      "샤리가 상체를 들어 올린다. 미카엘이 등을 받친다.",
+      "미카엘   “약속해줘요, 아마조나…”",
+      "호칭 뒤 짧게 쉰다. “아마조나”에서 샤리의 눈썹이 올라간다.",
+      "미카엘 : “알았지요, 아마조나?”",
+      "아스파샤(V.O.) :",
+      "“영광을 버리는 일은, 생각보다 어렵지 않았다”",
+      "[참고 노트] 이 약속이 중심이다.",
+    ].join("\n");
+    const e = estimateScenario(scene)!;
+    expect(e.lines).toBe(3);
+    // three action paragraphs: two on their own, one under a line
+    expect(e.beats).toBe(3);
+    expect(e.timecoded).toBe(false);
+    expect(e.duration).toBeGreaterThan(e.speech);
+    expect(e.shots).toBe(Math.min(8, Math.max(2, Math.round(e.duration / 4.5))));
+    // time codes win
+    const coded = estimateScenario("[01:42~01:47] 그날 밤\n두 그림자가 빠져나간다.\n[01:47~01:54] 동이 트는 언덕")!;
+    expect(coded).toMatchObject({ timecoded: true, duration: 12, shots: 3 });
+    expect(estimateScenario("   ")).toBeNull();
+  });
+
+  it("the AI storyboard design sets the count, the length and each shot's time when automatic; by hand it keeps them", async () => {
+    const { applyStoryboard } = await import("@/lib/domain/apply");
+    const { manualLength } = await import("@/lib/domain/project");
+    const d = createProjectData("자동", 1, "storyboard");
+    expect(d.expressionSetup.autoLength).toBe(true);
+    const out = {
+      summary: "",
+      duration: 32,
+      continuity: "",
+      // a new count (the default storyboard has six panels): every panel applies, whatever was picked
+      panels: [4, 5, 5, 4, 5, 5, 4].map((seconds, i) => ({ title: `쇼트 ${i + 1}`, action: "a", camera: "c", state: "", principles: [], speaker: 0, link: "cut" as const, seconds })),
+    };
+    const next = applyStoryboard(d, out, [0]);
+    expect(next.expressions).toHaveLength(7);
+    expect(next.expressions.every((e) => e.action === "a")).toBe(true);
+    expect(next.acting.duration).toBe(32);
+    expect(next.acting.segments.map((x) => Math.round((x.end - x.start) * 10) / 10)).toEqual([4, 5, 5, 4, 5, 5, 4]);
+    // set by hand: the count and the length stay
+    const held = manualLength(d);
+    expect(held.expressionSetup.autoLength).toBe(false);
+    const kept = applyStoryboard(held, out);
+    expect(kept.expressions).toHaveLength(d.expressions.length);
+    expect(kept.acting.duration).toBe(d.acting.duration);
+  });
+});

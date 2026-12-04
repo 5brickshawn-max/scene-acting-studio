@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { ActingOutT, CharacterOutT, DialogueOutT, ExpressionsOutT, SceneComposeOutT, SheetCheckOutT, StoryboardOutT, ActingCheckOutT } from "@/lib/ai/schemas";
 import { JOB_LABEL, type JobKind } from "@/lib/ai/schemas";
-import { composeStructure, applyActing, applyCharacter, applyComposition, applyDialogue, applyExpressions, applyStoryboard, applyTextFixes, applyActingFixes, type ActingFix, type CharacterField, type ComposeField } from "@/lib/domain/apply";
+import { composeStructure, applyActing, applyCharacter, applyComposition, applyDialogue, applyExpressions, applyStoryboard, storyboardAutoLength, applyTextFixes, applyActingFixes, type ActingFix, type CharacterField, type ComposeField } from "@/lib/domain/apply";
 import { usesConti as usesContiOf, castLabel, FACING_LABEL, GAZE_LABEL, INTENSITY_LABEL, maxCastFor, type ProjectData } from "@/lib/domain/project";
 import type { JobView } from "@/lib/types";
 import { useEditor } from "./editor-context";
@@ -364,17 +364,27 @@ export function ExpressionsProposal({ job, out }: { job: JobView; out: Expressio
 export function StoryboardProposal({ job, out }: { job: JobView; out: StoryboardOutT }) {
   const { doc } = useEditor();
   const apply = useApply(job);
-  const count = doc.data.expressionSetup.count;
+  const auto = storyboardAutoLength(doc.data, out);
+  // the count follows the AI's design when it is automatic
+  const count = auto ? out.panels.length : doc.data.expressionSetup.count;
+  const resized = auto && (out.panels.length !== doc.data.expressionSetup.count || Math.abs(out.duration - doc.data.acting.duration) >= 0.5);
   const [picked, setPicked] = useState<Set<number>>(new Set(out.panels.map((_, i) => i).filter((i) => i < count)));
   return (
     <ProposalShell
       job={job}
-      title={`콘티 ${out.panels.length}컷`}
+      title={auto ? `콘티 ${out.panels.length}컷 · ${Math.round(out.duration * 10) / 10}초 (시나리오에 맞춰)` : `콘티 ${out.panels.length}컷`}
       summary={out.summary}
       applyDisabled={picked.size === 0}
       onApply={() => apply(applyStoryboard(doc.data, out, [...picked]), "AI 콘티 적용")}
     >
-      {out.panels.length !== count && (
+      {resized && (
+        <p className="notice notice-info">
+          시나리오에 맞춰 컷 {doc.data.expressionSetup.count}개·{doc.data.acting.duration}초 → <strong>{out.panels.length}컷·{Math.round(out.duration * 10) / 10}초</strong>로 정했습니다. 컷마다
+          길이(4단계)도 함께 들어가고, 모든 컷이 함께 적용됩니다.
+          {out.duration > 30 && " 30초를 넘어 영상 모델 한도(Kling·Seedance 30초)를 넘습니다 — ‘다음 장면 만들기’로 나누는 것을 권합니다."}
+        </p>
+      )}
+      {!auto && out.panels.length !== count && (
         <p className="notice notice-warn">설정한 컷 수는 {count}개인데 AI가 {out.panels.length}개를 제안했습니다. 앞에서부터 {count}개까지만 적용됩니다.</p>
       )}
       {out.continuity?.trim() && (
@@ -392,8 +402,8 @@ export function StoryboardProposal({ job, out }: { job: JobView; out: Storyboard
                 <input
                   type="checkbox"
                   className="mt-1 size-5"
-                  disabled={i >= count}
-                  checked={picked.has(i)}
+                  disabled={i >= count || resized}
+                  checked={resized || picked.has(i)}
                   onChange={() =>
                     setPicked((s) => {
                       const n = new Set(s);

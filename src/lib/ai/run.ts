@@ -23,6 +23,7 @@ import {
 import { ACTION_ORDER_KO, HU_ITEMS_KO } from "@/lib/domain/principles";
 import { ACTING_PRINCIPLES, BASE_SYSTEM, STEP_CONTEXT, projectContext, sceneDesignNote, sceneDialogueNote } from "./prompts";
 import { buildVideoHandoff } from "@/lib/domain/handoff";
+import { estimateScenario } from "@/lib/domain/scenario";
 import { preRenderCheck } from "@/lib/domain/check";
 import { resolveFix } from "@/lib/domain/fixes";
 import { buildEnglishSheet } from "@/lib/domain/english";
@@ -325,7 +326,12 @@ async function buildRequest(job: JobRow, data: ProjectData) {
                   `시나리오가 '클로즈업으로', '완전 부감으로', 장소·시점 이동처럼 화면을 바꾸면 새 쇼트로 나누고, 한 쇼트 안에서 카메라가 움직여 구도가 바뀌어도 패널을 늘리지 말고 그 이동을 쇼트 title에 '시작 구도 → 끝 구도'로 쓰세요. ` +
                   `쇼트는 2~${MAX_PANELS_STORYBOARD}개, 쇼트마다 동작을 보여 줄 시간이 있게(4초 안팎) 나누세요 — 시나리오의 화면 전환이 많으면 비슷한 순간을 한 쇼트로 묶으세요. seconds는 쇼트 길이, 합이 duration과 같게.\n`
                 : `- shots: 인물별 연기 방식은 컷 없는 한 쇼트입니다. 쇼트 1개에 표정 비트(감정이 바뀌는 순간)를 패널로 2~${MAX_EXPRESSIONS}개 적으세요.\n`) +
-              `- duration: 장면 길이(초). 시나리오에 타임코드(예: 02:02~02:18)가 있으면 그 길이로, 60초를 넘기지 마세요.\n` +
+              `- duration: 장면 길이(초). 시나리오에 타임코드(예: 02:02~02:18)가 있으면 그 길이로, 없으면 대사를 말하는 시간(한국어 1초에 약 4.5음절, '…'·'—'는 짧은 숨) + 동작·반응·정적의 시간으로${
+                (() => {
+                  const e = estimateScenario(scenario);
+                  return e && !e.timecoded ? `(앱의 예상: 대사 ${e.lines}개 약 ${e.speech}초, 전체 약 ${e.duration}초)` : "";
+                })()
+              }. 60초를 넘기지 마세요.\n` +
               `- extras: 이름 없는 사람들(군중·행인·병사 등)만. 사람이 없으면 빈 문자열로 두고, 배경·풍경은 opening에 쓰세요.\n` +
               (data.mode === "storyboard"
                 ? `- opening: 스토리보드는 장면 기준 그림을 쓰지 않으니 빈 문자열.\n\n`
@@ -387,6 +393,9 @@ async function buildRequest(job: JobRow, data: ProjectData) {
           imageBlocks(data.expressions.map((e, i) => ({ assetId: e.sketchAssetId, label: `[${i + 1}번 컷 러프 스케치 — 구도·자세·카메라]` }))),
         ]);
         const n = data.expressionSetup.count;
+        // 컷 수·길이 자동: the shot count and the length follow the scenario (the app's estimate is a hint)
+        const auto = data.expressionSetup.autoLength;
+        const est = estimateScenario(data.expressionSetup.scene);
         return {
           schema: StoryboardOut,
           content: [
@@ -395,8 +404,15 @@ async function buildRequest(job: JobRow, data: ProjectData) {
             {
               type: "text",
               text:
-                `이 장면을 콘티처럼 컷 ${n}개로 나눠 설계하세요. panels 배열 길이는 정확히 ${n}개이고, 컷 1이 장면의 처음, 컷 ${n}이 끝입니다. 이 장면은 하나의 시퀀스이고, 컷(콘티 칸) 하나가 쇼트 하나입니다(쇼트당 패널 1장). 컷과 컷 사이는 모두 컷 분할(새 쇼트)이고 link는 모두 cut입니다. 한 쇼트 안에서 카메라가 움직이면 다음 컷으로 나누지 말고 그 컷의 camera에 '시작 구도 → 끝 구도'로 쓰세요. 컷마다 새 카메라 위치·구도에서 시작합니다(앞 컷 구도를 되풀이하지 않음).\n` +
-                `- 반드시 시나리오 전체(처음부터 끝까지, 모든 기초 대사 포함)를 이 컷 ${n}개·${data.acting.duration}초 안에 담으세요. 컷 수가 시나리오의 장면 전환보다 적으면 비슷한 순간을 합치고, 시나리오 뒷부분을 빼지 마세요.\n` +
+                (auto
+                  ? `이 장면을 콘티처럼 컷(쇼트)으로 나눠 설계하세요. 컷 수와 영상 길이는 시나리오에 맞춰 정합니다(자동). ` +
+                    `duration은 대사를 말하는 시간(한국어 1초에 약 4.5음절, 영어 1초에 약 2.7단어, 대사 안의 '…'·'—'는 짧은 숨) + 대사가 아닌 동작·반응·정적의 시간으로 정하고, 시나리오에 타임코드가 있으면 그 길이를 따르세요. ` +
+                    `panels는 2~${MAX_PANELS_STORYBOARD}개로, 쇼트마다 핵심 동작 하나를 보여 줄 수 있게 쇼트당 4~6초 안팎으로 나누고, 컷마다 seconds(그 쇼트의 길이, 모든 컷의 합 = duration)를 쓰세요. ` +
+                    (est ? `앱이 시나리오 글로 잰 예상은 대사 ${est.lines}개 약 ${est.speech}초, 전체 약 ${est.duration}초·${est.shots}컷입니다(참고값${est.timecoded ? ", 시나리오의 타임코드 기준" : ""}). ` : "") +
+                    `영상 모델 한도가 30초이므로 30초를 넘으면(60초 이하) summary에 알리고 '다음 장면 만들기'로 나누는 것을 제안하세요. 컷 1이 장면의 처음, 마지막 컷이 끝입니다. 이 장면은`
+                  : `이 장면을 콘티처럼 컷 ${n}개로 나눠 설계하세요. panels 배열 길이는 정확히 ${n}개이고, 컷 1이 장면의 처음, 컷 ${n}이 끝입니다. duration은 ${data.acting.duration}(정해진 길이), 컷마다 seconds는 그 쇼트에 알맞은 길이(합 = ${data.acting.duration})로 쓰세요. 이 장면은`) +
+                ` 하나의 시퀀스이고, 하나의 시퀀스이고, 컷(콘티 칸) 하나가 쇼트 하나입니다(쇼트당 패널 1장). 컷과 컷 사이는 모두 컷 분할(새 쇼트)이고 link는 모두 cut입니다. 한 쇼트 안에서 카메라가 움직이면 다음 컷으로 나누지 말고 그 컷의 camera에 '시작 구도 → 끝 구도'로 쓰세요. 컷마다 새 카메라 위치·구도에서 시작합니다(앞 컷 구도를 되풀이하지 않음).\n` +
+                `- 반드시 시나리오 전체(처음부터 끝까지, 모든 기초 대사 포함)를 ${auto ? "이 컷들" : `이 컷 ${n}개·${data.acting.duration}초`} 안에 담으세요. 컷 수가 시나리오의 장면 전환보다 적으면 비슷한 순간을 합치고, 시나리오 뒷부분을 빼지 마세요.\n` +
                 (job.input.instruction?.includes("[처음부터 다시]")
                   ? `- 지금 있는 컷 제목·장면 묘사·연결은 무시하고 처음부터 다시 나누세요.\n`
                   : `- 현재 입력값의 컷 제목이 시나리오 전체를 담는 구성이면 따르고 내용만 채우세요(예전 설계의 [이어짐]은 무시하고 컷마다 새 쇼트로 쓰세요. 앞 컷에서 이어지는 카메라 움직임으로 쓰인 camera는 그 쇼트만의 구도와 움직임으로 고치세요). 시나리오 일부만 담고 있으면(예: 컷 수를 줄인 뒤 뒤쪽 컷이 잘림) 무시하고 다시 나누세요.\n`) +

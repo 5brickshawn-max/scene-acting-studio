@@ -159,6 +159,10 @@ describe("step screens render for one and for several characters", () => {
     const uploaded = render(d, createElement(CharacterStep, nav), [asset("gen-1", "my-drawing.png")]);
     expect(uploaded).toMatch(/aria-pressed="true"[^>]*>그림 올리기/);
     const s2 = render({ ...story, baseAssetId: null }, createElement(ExpressionStep, nav));
-    expect(s2).toContain("컷 6개·8초로 처음부터 다시 설계");
+    // the count and the length follow the scenario by default; set by hand, the redesign keeps them
+    expect(s2).toContain("시나리오에 맞춰 컷 수·길이부터 처음부터 다시 설계");
+    expect(s2).toContain("자동 (시나리오에 맞춰)");
+    const manual = { ...story, baseAssetId: null, expressionSetup: { ...story.expressionSetup, autoLength: false } };
+    expect(render(manual, createElement(ExpressionStep, nav))).toContain("컷 6개·8초로 처음부터 다시 설계");
   });
 });

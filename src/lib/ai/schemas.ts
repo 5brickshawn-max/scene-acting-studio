@@ -122,6 +122,7 @@ export const ExpressionsOut = z.object({
 /** Storyboard mode: the scene as successive panels, each described as a whole. */
 export const StoryboardOut = z.object({
   summary: z.string(),
+  duration: z.number().describe("영상 전체 길이(초). 컷 수·길이가 자동이면 시나리오에 맞춰 정한 길이, 아니면 주어진 길이 그대로"),
   continuity: z
     .string()
     .describe(
@@ -142,6 +143,7 @@ export const StoryboardOut = z.object({
       link: z
         .enum(["continuous", "cut"])
         .describe("앞 컷과의 연결: 항상 cut (쇼트당 패널 1장 — 컷마다 새 쇼트, 쇼트 안의 카메라 이동은 camera에)"),
+      seconds: z.number().describe("이 쇼트의 길이(초): 대사 시간 + 동작·반응·정적. 모든 컷의 합 = duration"),
     }),
   ),
 });

@@ -24,9 +24,10 @@ describe("8 animation principles (field guide)", () => {
     const d = board();
     const out = {
       summary: "",
+      duration: d.acting.duration,
       continuity: "",
       panels: d.expressions.map((_, i) => ({
-        title: "t", action: "a", camera: "c", state: "", speaker: 0, link: "continuous" as const,
+        title: "t", action: "a", camera: "c", state: "", speaker: 0, link: "continuous" as const, seconds: 2,
         principles: (i === 0 ? ["anticipation", "squash_stretch", "timing", "arcs"] : ["follow_through"]) as never,
       })),
     };

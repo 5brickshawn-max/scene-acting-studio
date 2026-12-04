@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { estimateSpeechSeconds } from "./speech";
+import type { ScenarioEstimate } from "./scenario";
 
 /** The five workflow steps. Index = step number. */
 export const STEPS = ["출연진", "표정", "대사", "액팅", "영상 프롬프트"] as const;
@@ -371,6 +372,11 @@ export const ProjectDataSchema = z.object({
      * light direction, costume/prop changes and when they happen, the geography of the place
      */
     continuity: z.string().default(""),
+    /**
+     * storyboard: the shot count and the video length follow the scenario (estimated from its lines and action, then
+     * settled by the AI storyboard design) — false once the team picks a count or a length themselves
+     */
+    autoLength: z.boolean().default(true),
   }),
   expressions: z.array(ExpressionSchema),
   dialogue: z.object({
@@ -504,6 +510,7 @@ export function createProjectData(title = "새 장면", castCount = 1, mode: Sce
       framing: n === 1 && mode === "cast" ? "bust" : "medium",
       scene: "",
       continuity: "",
+      autoLength: true,
     },
     expressions,
     dialogue: { language: "한국어", lines: [] },
@@ -577,6 +584,17 @@ export function setDuration(data: ProjectData, duration: number): ProjectData {
 }
 
 export type Distribution = { key: string; label: string; description: string; segments: ProjectData["acting"]["segments"] };
+
+/**
+ * 컷 수·길이 자동 (storyboard): the scene takes the length and the shot count its scenario asks for (the quick
+ * estimate; the AI storyboard design settles both). Nothing else changes.
+ */
+export function withScenarioLength(data: ProjectData, est: Pick<ScenarioEstimate, "shots" | "duration">): ProjectData {
+  return setDuration(setExpressionCount(data, est.shots), est.duration);
+}
+/** The team picked a count or a length themselves: the scenario no longer sets them. */
+export const manualLength = (data: ProjectData): ProjectData =>
+  data.mode === "storyboard" ? { ...data, expressionSetup: { ...data.expressionSetup, autoLength: false } } : data;
 
 /** A change of expression always plays very slowly, about this long (the snap is gone). */
 export const SLOW_CHANGE_SECONDS = 2;

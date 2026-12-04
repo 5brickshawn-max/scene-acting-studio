@@ -1,6 +1,6 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   FACING,
   FACING_LABEL,
@@ -19,6 +19,8 @@ import {
   MAX_EXPRESSIONS,
   MAX_PANELS_STORYBOARD,
   cutLengthNotice,
+  manualLength,
+  withScenarioLength,
   hasPictureBasis,
   legacyJoins,
   onePanelPerShot,
@@ -55,6 +57,7 @@ import { HiggsfieldDirect, SketchGenerator, SketchRedoButton } from "./higgsfiel
 import { ExpressionPackButton } from "../packs";
 import { EnglishBar } from "../prompt-tools";
 import { englishStale } from "@/lib/domain/english";
+import { estimateScenario } from "@/lib/domain/scenario";
 import { guideIssues } from "@/lib/domain/check";
 import { ACTION_ORDER_KO, HU_ITEMS_KO, MAX_PRINCIPLES, PRINCIPLES } from "@/lib/domain/principles";
 
@@ -679,7 +682,8 @@ function DurationField() {
   const shown = focused ? text : String(d);
   const commit = (v: number) => {
     if (!Number.isFinite(v) || v <= 0) return setText(String(d));
-    doc.edit(1, (x) => setDuration(x, v));
+    // a storyboard length typed or picked by the team: the scenario no longer sets it
+    doc.edit(1, (x) => manualLength(setDuration(x, v)));
     setText(String(Math.min(MAX_VIDEO_SECONDS, Math.max(0.5, v))));
   };
   const per = Math.round((d / Math.max(1, doc.data.expressions.length)) * 10) / 10;
@@ -746,6 +750,15 @@ function StoryboardStep({ onNavigate }: { onNavigate: (s: StepIndex) => void }) 
   const s = d.expressionSetup;
   const setImage = useImageSetter();
   const rulesDone = useEditCompletion();
+  // 컷 수·길이 자동: the scenario's length and shot count; a storyboard with nothing designed yet takes them at once
+  const est = useMemo(() => estimateScenario(s.scene), [s.scene]);
+  // nothing designed yet (a scene composition's titles count as a design: its count and length came from the AI)
+  const blank = d.expressions.every((e) => !e.emotion.trim() && !e.action.trim() && !e.camera.trim() && !e.sketchAssetId && !e.imageAssetId);
+  useEffect(() => {
+    if (!canEdit || !s.autoLength || !est || !blank) return;
+    if (s.count === est.shots && d.acting.duration === est.duration) return;
+    doc.edit(1, (x) => withScenarioLength(x, est));
+  }, [canEdit, s.autoLength, est, blank, s.count, d.acting.duration, doc]);
   return (
     <StepFrame
       step={1}
@@ -762,10 +775,31 @@ function StoryboardStep({ onNavigate }: { onNavigate: (s: StepIndex) => void }) 
           </p>
         )}
         <div>
+          <Seg
+            label="컷 수·영상 길이 정하기"
+            value={s.autoLength ? "auto" : "manual"}
+            options={["auto", "manual"] as const}
+            labels={{ auto: "자동 (시나리오에 맞춰)", manual: "직접 정함" }}
+            onChange={(v) => doc.edit(1, (x) => ({ ...x, expressionSetup: { ...x.expressionSetup, autoLength: v === "auto" } }))}
+          />
+          <p className="field-help">
+            {s.autoLength
+              ? est
+                ? `시나리오 기준 예상: 대사 ${est.lines}개 약 ${est.speech}초 · 동작 ${est.beats}개 → 약 ${est.duration}초 · ${est.shots}컷${est.timecoded ? " (시나리오의 타임코드 기준)" : ""}. AI 콘티 설계가 시나리오에 맞춰 컷 수와 길이를 최종으로 정합니다.`
+                : "씬 시놉시스·시나리오를 쓰면 길이와 컷 수를 거기에 맞춰 정합니다."
+              : "아래에서 정한 컷 수와 길이로 설계합니다. 컷 수나 길이를 직접 고르면 ‘직접 정함’이 됩니다."}
+          </p>
+          {s.autoLength && est && canEdit && (s.count !== est.shots || d.acting.duration !== est.duration) && (
+            <button type="button" className="btn btn-sm mt-1" onClick={() => doc.edit(1, (x) => withScenarioLength(x, est))}>
+              예상대로 맞추기 ({est.shots}컷 · {est.duration}초)
+            </button>
+          )}
+        </div>
+        <div>
           <div className="field-label">컷 수 (= 쇼트 수, 쇼트마다 패널 1장)</div>
           <div className="seg">
             {Array.from({ length: MAX_PANELS_STORYBOARD - MIN_EXPRESSIONS + 1 }, (_, i) => i + MIN_EXPRESSIONS).map((n) => (
-              <button key={n} aria-pressed={s.count === n} disabled={!canEdit} onClick={() => doc.edit(1, (x) => setExpressionCount(x, n))}>
+              <button key={n} aria-pressed={s.count === n} disabled={!canEdit} onClick={() => doc.edit(1, (x) => manualLength(setExpressionCount(x, n)))}>
                 {n}컷
               </button>
             ))}
@@ -817,8 +851,12 @@ function StoryboardStep({ onNavigate }: { onNavigate: (s: StepIndex) => void }) 
           <AiAction
             kind="design_expressions"
             step={1}
-            label={`컷 ${s.count}개·${d.acting.duration}초로 처음부터 다시 설계`}
-            instruction={`[처음부터 다시] 지금 컷 수 ${s.count}개와 영상 길이 ${d.acting.duration}초에 맞춰 시나리오 전체를 다시 나눠 주세요.`}
+            label={s.autoLength ? "시나리오에 맞춰 컷 수·길이부터 처음부터 다시 설계" : `컷 ${s.count}개·${d.acting.duration}초로 처음부터 다시 설계`}
+            instruction={
+              s.autoLength
+                ? "[처음부터 다시] 시나리오에 맞춰 컷 수와 영상 길이부터 다시 정하고, 시나리오 전체를 다시 나눠 주세요."
+                : `[처음부터 다시] 지금 컷 수 ${s.count}개와 영상 길이 ${d.acting.duration}초에 맞춰 시나리오 전체를 다시 나눠 주세요.`
+            }
             disabled={!hasPictureBasis(d)}
             disabledReason="1단계에서 장면 기준 그림을 먼저 올리세요."
           />

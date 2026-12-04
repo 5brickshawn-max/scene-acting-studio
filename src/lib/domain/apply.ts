@@ -193,6 +193,13 @@ function validPrinciples(list: string[] | undefined): string[] | undefined {
 }
 
 export function applyStoryboard(data: ProjectData, out: StoryboardOutT, indexes?: number[]): ProjectData {
+  // 컷 수·길이 자동: the AI's design sets the shot count (and, below, the length and each shot's time); a new count
+  // takes every panel at once (a partial pick cannot map onto another count)
+  const auto = storyboardAutoLength(data, out);
+  if (auto && out.panels.length !== data.expressionSetup.count) {
+    data = setExpressionCount(data, out.panels.length);
+    indexes = undefined;
+  }
   const count = data.expressionSetup.count;
   const pick = new Set(indexes ?? out.panels.map((_, i) => i));
   const expressions: Expression[] = Array.from({ length: count }, (_, i) => {
@@ -215,8 +222,25 @@ export function applyStoryboard(data: ProjectData, out: StoryboardOutT, indexes?
   // the scene's continuity rules come with a full design (a partial pick keeps the team's rules)
   const whole = !indexes || out.panels.every((_, i) => i >= count || indexes.includes(i));
   const rules = whole && out.continuity?.trim() ? out.continuity.trim() : data.expressionSetup.continuity;
-  const next = { ...data, expressions, expressionSetup: { ...data.expressionSetup, continuity: rules } };
+  let next: ProjectData = { ...data, expressions, expressionSetup: { ...data.expressionSetup, continuity: rules } };
+  if (auto && whole) {
+    // the length the scenario asks for, split by each shot's own seconds
+    const duration = round3(Math.min(MAX_VIDEO_SECONDS, Math.max(1, out.duration || next.acting.duration)));
+    const ids = expressions.map((e) => e.id);
+    const transitions = Object.fromEntries(next.acting.segments.map((x) => [x.expressionId, x.transition]));
+    next = { ...next, acting: { duration, segments: weightedSegments(ids, out.panels.slice(0, ids.length).map((p) => (p.seconds > 0 ? p.seconds : 1)), duration, transitions) } };
+  }
   return reopenFrom(next, 1);
+}
+
+/** The AI's storyboard sets the count and the length: the scene follows its scenario and the proposal is usable. */
+export function storyboardAutoLength(data: ProjectData, out: Pick<StoryboardOutT, "panels">): boolean {
+  return (
+    data.mode === "storyboard" &&
+    data.expressionSetup.autoLength &&
+    out.panels.length >= MIN_EXPRESSIONS &&
+    out.panels.length <= MAX_PANELS_STORYBOARD
+  );
 }
 
 export function applyDialogue(data: ProjectData, out: DialogueOutT): ProjectData {
