@@ -1,11 +1,11 @@
 /** Pure functions that merge an AI proposal into project data. Applying is
  * always an explicit user action; fields can be picked individually. */
 import { MAX_PRINCIPLES, principleOf } from "./principles";
+import { VIDEO_LIMIT_SECONDS } from "./scenario";
 import type { ActingOutT, CharacterOutT, DialogueOutT, ExpressionsOutT, SceneComposeOutT, StoryboardOutT } from "@/lib/ai/schemas";
 import {
   MAX_EXPRESSIONS,
   MAX_PANELS_STORYBOARD,
-  MAX_VIDEO_SECONDS,
   MIN_EXPRESSIONS,
   round3,
   setExpressionCount,
@@ -63,7 +63,8 @@ export function composeStructure(data: Pick<ProjectData, "mode">, out: Pick<Scen
   const total = panels.length;
   const max = story ? MAX_PANELS_STORYBOARD : MAX_EXPRESSIONS;
   const kept = panels.slice(0, max);
-  const duration = round3(Math.min(MAX_VIDEO_SECONDS, Math.max(1, out.duration || kept.reduce((a, p) => a + p.weight, 0))));
+  // at most what the video models take in one go (a longer scenario comes back adapted to it)
+  const duration = round3(Math.min(VIDEO_LIMIT_SECONDS, Math.max(1, out.duration || kept.reduce((a, p) => a + p.weight, 0))));
   return { story, shots: new Set(kept.map((p) => p.shot)).size, panels: kept, total, clipped: total > max, max, tooFew: kept.length < MIN_EXPRESSIONS, duration };
 }
 
@@ -225,10 +226,12 @@ export function applyStoryboard(data: ProjectData, out: StoryboardOutT, indexes?
   let next: ProjectData = { ...data, expressions, expressionSetup: { ...data.expressionSetup, continuity: rules } };
   if (auto && whole) {
     // the length the scenario asks for, split by each shot's own seconds
-    const duration = round3(Math.min(MAX_VIDEO_SECONDS, Math.max(1, out.duration || next.acting.duration)));
+    const duration = round3(Math.min(VIDEO_LIMIT_SECONDS, Math.max(1, out.duration || next.acting.duration)));
     const ids = expressions.map((e) => e.id);
     const transitions = Object.fromEntries(next.acting.segments.map((x) => [x.expressionId, x.transition]));
     next = { ...next, acting: { duration, segments: weightedSegments(ids, out.panels.slice(0, ids.length).map((p) => (p.seconds > 0 ? p.seconds : 1)), duration, transitions) } };
+    // a scenario longer than 30 s comes back adapted to it: the scene's scenario becomes that text
+    if (out.scenario?.trim()) next = { ...next, expressionSetup: { ...next.expressionSetup, scene: out.scenario.trim() } };
   }
   return reopenFrom(next, 1);
 }

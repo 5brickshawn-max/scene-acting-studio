@@ -55,8 +55,8 @@ export const SceneComposeOut = z.object({
     .describe("시나리오와 자료만으로 정할 수 없어 새로 정한 것이나 확인이 필요한 것 (팀이 이미 답한 질문은 다시 쓰지 않음, 없으면 빈 배열)"),
   scenario: z
     .string()
-    .describe("팀의 확인 답변이 시나리오 글 자체를 바꾸라고 하면(예: '시나리오 내용 수정') 그 답을 반영해 고친 시나리오 전체, 아니면 빈 문자열"),
-  duration: z.number().describe("장면 전체 길이(초). 시나리오에 타임코드가 있으면 그 길이, 없으면 대사·동작에 맞는 길이. 60초 이하"),
+    .describe("팀의 확인 답변이 시나리오 글 자체를 바꾸라고 하면(예: '시나리오 내용 수정') 그 답을 반영해 고친 시나리오 전체. 시나리오가 30초보다 길어 30초에 맞춰 각색했으면 각색한 시나리오 전체. 둘 다 아니면 빈 문자열"),
+  duration: z.number().describe("장면 전체 길이(초). 시나리오에 타임코드가 있으면 그 길이, 없으면 대사·동작에 맞는 길이. 30초 이하(더 길면 시나리오를 30초에 맞춰 각색)"),
   shots: z
     .array(
       z.object({
@@ -122,7 +122,10 @@ export const ExpressionsOut = z.object({
 /** Storyboard mode: the scene as successive panels, each described as a whole. */
 export const StoryboardOut = z.object({
   summary: z.string(),
-  duration: z.number().describe("영상 전체 길이(초). 컷 수·길이가 자동이면 시나리오에 맞춰 정한 길이, 아니면 주어진 길이 그대로"),
+  duration: z.number().describe("영상 전체 길이(초). 컷 수·길이가 자동이면 시나리오에 맞춰 정한 길이(30초 이하), 아니면 주어진 길이 그대로"),
+  scenario: z
+    .string()
+    .describe("컷 수·길이가 자동이고 시나리오가 30초보다 길어 30초에 맞춰 각색했으면 각색한 시나리오 전체(원래 형식 그대로, 대사는 '이름 : “…”'). 각색하지 않았으면 빈 문자열"),
   continuity: z
     .string()
     .describe(

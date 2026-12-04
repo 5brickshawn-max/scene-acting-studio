@@ -5,6 +5,8 @@
  */
 import { estimateSpeechSeconds } from "./speech";
 
+/** The longest video the models take in one go (Kling 4.0 · Seedance 2.5): a longer scenario is adapted to fit. */
+export const VIDEO_LIMIT_SECONDS = 30;
 /** A storyboard shot needs about this long for its one main action (shorter shots squeeze the motion). */
 export const SECONDS_PER_SHOT = 4.5;
 /** A beat of action that is not a line: someone moves, a look, a reaction. */
@@ -21,7 +23,11 @@ export type ScenarioEstimate = {
   speech: number;
   /** action paragraphs (not lines, headings or notes) */
   beats: number;
-  /** the length the scenario asks for (seconds, 5–60); its own time codes win when it has them */
+  /** the length the scenario asks for as written (seconds); its own time codes win when it has them */
+  needed: number;
+  /** longer than VIDEO_LIMIT_SECONDS: the AI adapts the scenario to fit */
+  over: boolean;
+  /** the scene's length: what it asks for, at most VIDEO_LIMIT_SECONDS (5–30) */
   duration: number;
   /** shots at about SECONDS_PER_SHOT each (2–8) */
   shots: number;
@@ -75,7 +81,8 @@ export function estimateScenario(scene: string): ScenarioEstimate | null {
   if (!lines && !beats && !coded) return null;
   const timecoded = coded >= 3;
   const raw = timecoded ? coded : speech + action;
-  const duration = Math.min(60, Math.max(5, Math.round(raw * 2) / 2));
+  const needed = Math.max(5, Math.round(raw * 2) / 2);
+  const duration = Math.min(VIDEO_LIMIT_SECONDS, needed);
   const shots = Math.min(8, Math.max(2, Math.round(duration / SECONDS_PER_SHOT)));
-  return { lines, speech: Math.round(speech * 10) / 10, beats, duration, shots, timecoded };
+  return { lines, speech: Math.round(speech * 10) / 10, beats, needed, over: needed > VIDEO_LIMIT_SECONDS, duration, shots, timecoded };
 }

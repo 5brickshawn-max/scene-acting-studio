@@ -18,6 +18,7 @@ describe("storyboard continuity (연결성)", () => {
     const out = {
       summary: "",
       duration: d.acting.duration,
+      scenario: "",
       continuity: "1) 아스파샤 화면 왼쪽, 샤르휘나 오른쪽 2) 성문은 왼쪽",
       panels: d.expressions.map((_, i) => ({ title: `p${i}`, action: "a", camera: "c", state: `상태 ${i + 1}`, principles: [], speaker: 0, link: "continuous" as const, seconds: 2 })),
     };

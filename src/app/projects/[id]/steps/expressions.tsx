@@ -785,7 +785,9 @@ function StoryboardStep({ onNavigate }: { onNavigate: (s: StepIndex) => void }) 
           <p className="field-help">
             {s.autoLength
               ? est
-                ? `시나리오 기준 예상: 대사 ${est.lines}개 약 ${est.speech}초 · 동작 ${est.beats}개 → 약 ${est.duration}초 · ${est.shots}컷${est.timecoded ? " (시나리오의 타임코드 기준)" : ""}. AI 콘티 설계가 시나리오에 맞춰 컷 수와 길이를 최종으로 정합니다.`
+                ? est.over
+                  ? `시나리오대로면 대사 ${est.lines}개 약 ${est.speech}초 · 동작 ${est.beats}개 → 약 ${est.needed}초로 30초(영상 모델 한도)를 넘습니다. AI 콘티 설계가 30초 안에 들어가게 시나리오를 각색합니다(예상 30초 · ${est.shots}컷).`
+                  : `시나리오 기준 예상: 대사 ${est.lines}개 약 ${est.speech}초 · 동작 ${est.beats}개 → 약 ${est.duration}초 · ${est.shots}컷${est.timecoded ? " (시나리오의 타임코드 기준)" : ""}. AI 콘티 설계가 시나리오에 맞춰 컷 수와 길이를 최종으로 정합니다.`
                 : "씬 시놉시스·시나리오를 쓰면 길이와 컷 수를 거기에 맞춰 정합니다."
               : "아래에서 정한 컷 수와 길이로 설계합니다. 컷 수나 길이를 직접 고르면 ‘직접 정함’이 됩니다."}
           </p>

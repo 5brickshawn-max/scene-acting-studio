@@ -132,11 +132,12 @@ describe("쇼트 구성 (shots and panels proposed by the scene composition)", (
     expect(d.acting.duration).toBe(16);
   });
 
-  it("caps at 8 storyboard panels and 60 seconds, and leaves the structure alone when not picked", () => {
+  it("caps at 8 storyboard panels and 30 seconds, and leaves the structure alone when not picked", () => {
     const big = { ...OUT, duration: 90, shots: Array.from({ length: 5 }, (_, k) => ({ title: `s${k}`, seconds: 18, panels: ["a", "b", "c"] })) };
     const st = composeStructure({ mode: "storyboard" }, big);
     // one panel per shot: five shots are five panels
-    expect(st).toMatchObject({ shots: 5, total: 5, clipped: false, duration: 60 });
+    // a scene is at most 30 s (the video models' limit; a longer scenario is adapted to it)
+    expect(st).toMatchObject({ shots: 5, total: 5, clipped: false, duration: 30 });
     expect(st.panels).toHaveLength(5);
     const many = composeStructure({ mode: "storyboard" }, { ...big, shots: Array.from({ length: 10 }, (_, k) => ({ title: `s${k}`, seconds: 6, panels: ["a", "b"] })) });
     expect(many).toMatchObject({ total: 10, clipped: true });

@@ -226,7 +226,7 @@ export function ComposeProposal({ job, out }: { job: JobView; out: SceneComposeO
           </ol>
         </ComposeRow>
         {out.scenario?.trim() && (
-          <ComposeRow picked={picked} toggle={toggle} k="scenario" title="시나리오 수정 (확인 답변 반영)">
+          <ComposeRow picked={picked} toggle={toggle} k="scenario" title="시나리오 수정 (확인 답변 반영 또는 30초에 맞춘 각색)">
             <span className="block whitespace-pre-wrap text-[14px]">{out.scenario}</span>
           </ComposeRow>
         )}
@@ -381,8 +381,13 @@ export function StoryboardProposal({ job, out }: { job: JobView; out: Storyboard
         <p className="notice notice-info">
           시나리오에 맞춰 컷 {doc.data.expressionSetup.count}개·{doc.data.acting.duration}초 → <strong>{out.panels.length}컷·{Math.round(out.duration * 10) / 10}초</strong>로 정했습니다. 컷마다
           길이(4단계)도 함께 들어가고, 모든 컷이 함께 적용됩니다.
-          {out.duration > 30 && " 30초를 넘어 영상 모델 한도(Kling·Seedance 30초)를 넘습니다 — ‘다음 장면 만들기’로 나누는 것을 권합니다."}
         </p>
+      )}
+      {auto && out.scenario?.trim() && (
+        <div className="rounded-lg bg-white border border-line p-3 text-[14px]">
+          <div className="font-semibold mb-1">시나리오 각색 (30초에 맞춤 · 적용하면 1단계 시나리오가 이 글로 바뀝니다)</div>
+          <p className="whitespace-pre-wrap">{out.scenario}</p>
+        </div>
       )}
       {!auto && out.panels.length !== count && (
         <p className="notice notice-warn">설정한 컷 수는 {count}개인데 AI가 {out.panels.length}개를 제안했습니다. 앞에서부터 {count}개까지만 적용됩니다.</p>

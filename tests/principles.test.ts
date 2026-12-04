@@ -25,6 +25,7 @@ describe("8 animation principles (field guide)", () => {
     const out = {
       summary: "",
       duration: d.acting.duration,
+      scenario: "",
       continuity: "",
       panels: d.expressions.map((_, i) => ({
         title: "t", action: "a", camera: "c", state: "", speaker: 0, link: "continuous" as const, seconds: 2,

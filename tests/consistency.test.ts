@@ -493,6 +493,9 @@ describe("length and shot count from the scenario (storyboard, automatic by defa
     const coded = estimateScenario("[01:42~01:47] 그날 밤\n두 그림자가 빠져나간다.\n[01:47~01:54] 동이 트는 언덕")!;
     expect(coded).toMatchObject({ timecoded: true, duration: 12, shots: 3 });
     expect(estimateScenario("   ")).toBeNull();
+    // longer than 30 s: the length stays at 30 and the AI adapts the scenario
+    const long = estimateScenario(Array.from({ length: 20 }, (_, i) => `인물이 움직인다 ${i}.`).join("\n"))!;
+    expect(long).toMatchObject({ needed: 50, over: true, duration: 30, shots: 7 });
   });
 
   it("the AI storyboard design sets the count, the length and each shot's time when automatic; by hand it keeps them", async () => {
@@ -502,16 +505,22 @@ describe("length and shot count from the scenario (storyboard, automatic by defa
     expect(d.expressionSetup.autoLength).toBe(true);
     const out = {
       summary: "",
-      duration: 32,
+      duration: 28,
+      scenario: "",
       continuity: "",
       // a new count (the default storyboard has six panels): every panel applies, whatever was picked
-      panels: [4, 5, 5, 4, 5, 5, 4].map((seconds, i) => ({ title: `쇼트 ${i + 1}`, action: "a", camera: "c", state: "", principles: [], speaker: 0, link: "cut" as const, seconds })),
+      panels: [4, 4, 4, 4, 4, 4, 4].map((seconds, i) => ({ title: `쇼트 ${i + 1}`, action: "a", camera: "c", state: "", principles: [], speaker: 0, link: "cut" as const, seconds })),
     };
     const next = applyStoryboard(d, out, [0]);
     expect(next.expressions).toHaveLength(7);
     expect(next.expressions.every((e) => e.action === "a")).toBe(true);
-    expect(next.acting.duration).toBe(32);
-    expect(next.acting.segments.map((x) => Math.round((x.end - x.start) * 10) / 10)).toEqual([4, 5, 5, 4, 5, 5, 4]);
+    expect(next.acting.duration).toBe(28);
+    expect(next.acting.segments.map((x) => Math.round((x.end - x.start) * 10) / 10)).toEqual([4, 4, 4, 4, 4, 4, 4]);
+    expect(next.expressionSetup.scene).toBe(d.expressionSetup.scene);
+    // a scenario longer than 30 s comes back adapted: the scene gets that text, and never more than 30 s
+    const adapted = applyStoryboard(d, { ...out, duration: 41, scenario: "S#4\n미카엘 : “약속해줘요.”" });
+    expect(adapted.acting.duration).toBe(30);
+    expect(adapted.expressionSetup.scene).toBe("S#4\n미카엘 : “약속해줘요.”");
     // set by hand: the count and the length stay
     const held = manualLength(d);
     expect(held.expressionSetup.autoLength).toBe(false);
