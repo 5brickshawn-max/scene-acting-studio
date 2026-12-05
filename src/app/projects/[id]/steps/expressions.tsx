@@ -58,7 +58,7 @@ import { ExpressionPackButton } from "../packs";
 import { EnglishBar } from "../prompt-tools";
 import { englishStale } from "@/lib/domain/english";
 import { estimateScenario } from "@/lib/domain/scenario";
-import { cutWarnings, JOIN_KINDS, JOIN_LABEL, SHOT_SIZES, SHOT_SIZE_LABEL, type ShotPlan } from "@/lib/domain/cutting";
+import { cutWarnings, GROUP_SUBJECT, JOIN_KINDS, JOIN_LABEL, SHOT_SIZES, SHOT_SIZE_LABEL, SHOT_VIEWS, SHOT_VIEW_LABEL, type ShotPlan } from "@/lib/domain/cutting";
 import { guideIssues } from "@/lib/domain/check";
 import { ACTION_ORDER_KO, HU_ITEMS_KO, MAX_PRINCIPLES, PRINCIPLES } from "@/lib/domain/principles";
 
@@ -948,6 +948,7 @@ function ShotStrip() {
         {shots.map((sh, i) => {
           const join = plan(sh[0])?.join;
           const size = plan(sh[0])?.size;
+          const view = plan(sh[0])?.view;
           return (
             <span key={i} className="inline-flex items-center gap-1">
               {i > 0 && (
@@ -963,7 +964,11 @@ function ShotStrip() {
                     {no(id)}
                   </span>
                 ))}
-                {size && <span className="text-[11px] text-muted ml-1">{SHOT_SIZE_LABEL[size].split(" (")[0]}</span>}
+                {(size || view) && (
+                  <span className="text-[11px] text-muted ml-1">
+                    {[size && SHOT_SIZE_LABEL[size].split(" (")[0], view && SHOT_VIEW_LABEL[view].split(" (")[0]].filter(Boolean).join(" · ")}
+                  </span>
+                )}
               </span>
             </span>
           );
@@ -1094,7 +1099,7 @@ function ShotPlanFields({ e, first, onChange }: { e: Expression; first: boolean;
   return (
     <div className="rounded-lg border border-line bg-[#f7f9f3] p-3 space-y-2" aria-label={`${no}번 컷 설계`}>
       <div className="font-semibold text-[14px]">컷 설계 — 왜 여기서 자르고, 앞 컷과 무엇으로 잇는지</div>
-      <div className="grid sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <div>
           <label className="field-label" htmlFor={`join-${e.id}`}>연결 방식</label>
           <select
@@ -1120,9 +1125,19 @@ function ShotPlanFields({ e, first, onChange }: { e: Expression; first: boolean;
           </select>
         </div>
         <div>
+          <label className="field-label" htmlFor={`view-${e.id}`}>카메라 방향</label>
+          <select id={`view-${e.id}`} className="select" disabled={!canEdit} value={p.view} onChange={(ev) => set({ view: ev.target.value as ShotPlan["view"] })}>
+            <option value="">(정하지 않음)</option>
+            {SHOT_VIEWS.map((k) => (
+              <option key={k} value={k}>{SHOT_VIEW_LABEL[k]}</option>
+            ))}
+          </select>
+        </div>
+        <div>
           <label className="field-label" htmlFor={`subject-${e.id}`}>주 대상</label>
           <select id={`subject-${e.id}`} className="select" disabled={!canEdit} value={p.subject} onChange={(ev) => set({ subject: ev.target.value })}>
             <option value="">공간·소품 (인물 아님)</option>
+            <option value={GROUP_SUBJECT}>여러 인물 (투샷·그룹)</option>
             {d.cast.map((c) => (
               <option key={c.id} value={c.id}>{castLabel(d, c.id)}</option>
             ))}

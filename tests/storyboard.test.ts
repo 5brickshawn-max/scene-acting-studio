@@ -117,7 +117,8 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
         join: i === 3 ? "reaction" : "open",
         bridge: `B${i}`,
         size: i === 3 ? "close" : "wide",
-        subject: i === 3 ? 1 : 0,
+        view: i === 3 ? "ots" : "front_3q",
+        subject: i === 3 ? 1 : -1,
         title: `T${i}`,
         action: `A${i}`,
         camera: `C${i}`,
@@ -130,8 +131,8 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
     });
     const next = applyStoryboard(d, out, [0, 3]);
     // 컷 설계: the first shot opens the sequence (nothing carried over), a later one keeps its join and cue
-    expect(next.expressions[0].shotPlan).toEqual({ role: "공간 소개", reason: "R0", focus: "F0", join: "open", bridge: "", size: "wide", subject: "" });
-    expect(next.expressions[3].shotPlan).toMatchObject({ join: "reaction", bridge: "B3", size: "close", subject: d.cast[0].id });
+    expect(next.expressions[0].shotPlan).toEqual({ role: "공간 소개", reason: "R0", focus: "F0", join: "open", bridge: "", size: "wide", view: "front_3q", subject: "group" });
+    expect(next.expressions[3].shotPlan).toMatchObject({ join: "reaction", bridge: "B3", size: "close", view: "ots", subject: d.cast[0].id });
     expect(next.expressions[1].shotPlan).toEqual(d.expressions[1].shotPlan);
     expect(next.expressions[0]).toMatchObject({ emotion: "T0", action: "A0", camera: "C0" });
     expect(next.expressions[1].action).toBe(d.expressions[1].action);
@@ -159,7 +160,7 @@ describe("storyboard mode (스토리보드 · 컷 단위)", () => {
     expect(ctx).toContain("통제 방식: 스토리보드");
     expect(ctx).toContain("군중·배경 인물: 횃불을 든 상인과 구경꾼 수십 명");
     expect(ctx).toContain("컷 2: [컷 분할 — 새 쇼트] 칼리엘라 등장 · 장면 묘사: 그 사이로 칼리엘라가 걸어 나온다.");
-    const panels = { summary: "", duration: 8, scenario: "", continuity: "", panels: [{ role: "공간 소개", reason: "r", focus: "f", join: "open", bridge: "", size: "wide", subject: 0, title: "t", action: "a", camera: "c", state: "", principles: [], speaker: 0, link: "continuous", seconds: 8 }] };
+    const panels = { summary: "", duration: 8, scenario: "", continuity: "", panels: [{ role: "공간 소개", reason: "r", focus: "f", join: "open", bridge: "", size: "wide", view: "side", subject: 0, title: "t", action: "a", camera: "c", state: "", principles: [], speaker: 0, link: "continuous", seconds: 8 }] };
     expect(consultSchemaFor(1, true).safeParse({ reply: "", proposal: panels }).success).toBe(true);
     expect(consultSchemaFor(1, false).safeParse({ reply: "", proposal: panels }).success).toBe(false);
   });

@@ -11,6 +11,7 @@ import {
   ExpressionsOut,
   SceneComposeOut,
   StoryboardOut,
+  type StoryboardOutT,
   EnglishOut,
   PromptCheckOut,
   SheetCheckOut,
@@ -24,7 +25,8 @@ import { ACTION_ORDER_KO, HU_ITEMS_KO } from "@/lib/domain/principles";
 import { ACTING_PRINCIPLES, BASE_SYSTEM, STEP_CONTEXT, projectContext, sceneDesignNote, sceneDialogueNote } from "./prompts";
 import { buildVideoHandoff } from "@/lib/domain/handoff";
 import { estimateScenario } from "@/lib/domain/scenario";
-import { CUT_PRINCIPLES_KO, CUT_REVIEW_KO, hasShotPlan, shotPlanText } from "@/lib/domain/cutting";
+import { CUT_PRINCIPLES_KO, CUT_REVIEW_KO, cutWarnings, hasShotPlan, shotPlanText } from "@/lib/domain/cutting";
+import { applyStoryboard } from "@/lib/domain/apply";
 import { preRenderCheck } from "@/lib/domain/check";
 import { resolveFix } from "@/lib/domain/fixes";
 import { buildEnglishSheet } from "@/lib/domain/english";
@@ -419,11 +421,11 @@ async function buildRequest(job: JobRow, data: ProjectData) {
                   : `이 장면을 콘티처럼 컷 ${n}개로 나눠 설계하세요. panels 배열 길이는 정확히 ${n}개이고, 컷 1이 장면의 처음, 컷 ${n}이 끝입니다. duration은 ${data.acting.duration}(정해진 길이), 컷마다 seconds는 그 쇼트에 알맞은 길이(합 = ${data.acting.duration})로 쓰세요. scenario는 빈 문자열. 이 장면은`) +
                 ` 하나의 시퀀스이고, 컷(콘티 칸) 하나가 쇼트 하나입니다(쇼트당 패널 1장). 컷과 컷 사이는 모두 컷 분할(새 쇼트)이고 link는 모두 cut입니다. 한 쇼트 안에서 카메라가 움직이면 다음 컷으로 나누지 말고 그 컷의 camera에 '시작 구도 → 끝 구도'로 쓰세요. 컷마다 그 쇼트의 이유에 맞는 구도에서 시작합니다(앞 컷 카메라에서 이어지는 움직임으로 쓰지 않음).\n` +
                 `${CUT_PRINCIPLES_KO}\n` +
-                `- ★ 컷마다 먼저 컷 설계(role·reason·focus·join·bridge·size·subject)를 정하고, 그 설계에 맞게 title·action·camera·state를 쓰세요:\n` +
+                `- ★ 컷마다 먼저 컷 설계(role·reason·focus·join·bridge)를 정하고, 그 설계에 맞게 title·action·camera·state를 쓴 뒤, camera의 핵심 구도를 size·view·subject로 요약하세요:\n` +
                 `  · role: 쇼트의 역할(공간 소개·접촉·깨달음·반응·원인 인서트·결과·관계 변화·여운 등). reason: 이 컷에서 관객이 새로 알게 되는 것 한 문장 — 쓸 수 없으면 앞 컷과 합치세요. focus: 먼저 볼 대상 하나 — camera의 크기·각도·높이와 action의 배치를 그 대상이 가리지 않고 읽히게 정하세요.\n` +
                 `  · join: 첫 컷은 open. action(동작 연결)이면 앞 컷 action이 도달한 단계에서 이어 가고 bridge에 접점(어느 손이 무엇에 닿는 순간)을, eyeline(시선 연결)이면 앞 컷 인물이 보는 방향·높이에 맞는 위치의 대상을, reaction이면 말·사건을 받는 사람을 보여 주고 대사가 화면 밖에서 이어지면 action에 '(화면 밖) 누구의 대사'로, insert(원인 인서트) 다음 컷은 대개 result(그 결과), 관계·자세가 크게 바뀐 뒤에는 reestablish(넓게 다시). time·place·jump는 시나리오에 근거가 있을 때만 쓰고 그 근거를 reason에.\n` +
                 `  · bridge: 앞 컷에서 이어 받는 단서(같은 손·소품·지지 부위, 시선의 방향과 높이, 진행 방향, 이어지는 소리·대사) — state의 '시작'과 같은 내용이어야 합니다.\n` +
-                `  · size·subject: camera의 샷 크기와 같게. 앞 컷과 같은 subject를 같은 size로 잇따라 잡지 마세요(점프) — 새로 보일 것이 없으면 합치고, 있으면 크기(두 단계 안팎)·시점·주목 대상을 분명히 바꾸세요. 비슷한 크기가 세 컷 넘게 이어지지 않게, 대사마다 화자 얼굴로 자동 교대하지 않게.\n` +
+                `  · size·view·subject: camera의 핵심 구도(움직이면 끝 구도) 그대로 — 글과 다르게 쓰지 마세요(예: camera가 '바스트 투샷으로 끝남'이면 size는 medium_close, subject는 -1). 쓰기 전에 앞 컷의 끝 구도와 비교하세요: 같은 사람(투샷이면 그중 누구라도)을 같은 view에서 size 한 단계 이내로 다시 잡으면 점프입니다 — 새로 보일 것이 없으면 두 컷을 한 쇼트로 합치고, 있으면 view(정면 3/4·어깨 너머·리버스·측면·인물 시점)를 바꾸거나 size를 두 단계 이상 바꾸세요. 같은 view·비슷한 크기가 세 컷 넘게 이어지지 않게, 대사마다 화자 얼굴로 자동 교대하지 않게. 먼저 볼 대상이 둘이면(예: 맞닿는 이마와 아래쪽 주먹) 한 컷에 함께 작게 넣지 말고 하나를 고르거나 인서트로 나누세요.\n` +
                 `- 반드시 시나리오 전체(처음부터 끝까지, 모든 기초 대사 포함${auto ? " — 30초에 맞춰 각색했으면 각색한 시나리오 전체" : ""})를 ${auto ? "이 컷들" : `이 컷 ${n}개·${data.acting.duration}초`} 안에 담으세요. 컷 수가 시나리오의 장면 전환보다 적으면 비슷한 순간을 합치고, 시나리오 뒷부분을 빼지 마세요.\n` +
                 (job.input.instruction?.includes("[처음부터 다시]")
                   ? `- 지금 있는 컷 제목·장면 묘사·연결은 무시하고 처음부터 다시 나누세요.\n`
@@ -441,7 +443,7 @@ async function buildRequest(job: JobRow, data: ProjectData) {
                 `- 오해되기 쉬운 물리 상태는 실제로 어떤지 분명히 쓰세요(예: 바람 소리를 흉내 낼 뿐 실제 바람은 없어 머리카락은 아래로 늘어진 채, 괴물은 날지 않고 네 발로 달리고 도약만 함, 소품은 손바닥만 함).\n` +
                 `- principles: 이 컷에서 가장 중요한 애니메이션 원칙 2~3개(8개를 한꺼번에 넣지 않음). 고른 원칙은 action에 실제 움직임으로 드러나게 쓰세요(예: anticipation이면 준비 동작, follow_through면 몸통이 먼저 멈추고 머리카락·천이 늦게 정착).\n` +
                 `★ 이 설계의 핵심은 컷과 컷, 쇼트와 쇼트 사이의 **연결성**입니다. 먼저 continuity(장면 전체의 연결 규칙, 항목마다 한두 문장으로 짧게)를 정하고, 모든 컷이 그것을 지키게 설계하세요:\n` +
-                `  · 180도 축: 주요 인물의 화면 좌우와 서로 보는 방향을 장면 내내 유지(축을 넘는 컷은 쓰지 말고, 꼭 넘어야 하면 카메라가 화면 안에서 축을 건너가는 움직임을 보여 주는 컷을 두세요). 역방향(반대편에서 찍는) 쇼트를 쓰면 인물의 좌우가 바뀐다는 것을 state에 정확히 적으세요.\n` +
+                `  · 180도 축: 주요 인물의 화면 좌우와 서로 보는 방향을 장면 내내 유지(축을 넘는 컷은 쓰지 말고, 꼭 넘어야 하면 카메라가 화면 안에서 축을 건너가는 움직임을 보여 주는 컷을 두세요). 축을 넘는 쇼트를 쓰면 인물의 좌우가 바뀐다는 것을 state에 정확히 적으세요. 축을 지키는 것은 카메라를 한 자리(같은 측면)에 묶는 것이 아닙니다 — 축의 같은 쪽에서 찍는 리버스(맞은편 인물의 어깨 너머로 다른 인물의 정면 3/4)는 인물의 화면 좌우가 그대로이니 자유롭게 쓰고, continuity에 '카메라는 늘 측면' 같은 고정 규칙은 쓰지 마세요.\n` +
                 `  · 지리(위에서 본 공간 배치): 문·벽·출구·해·큰 소품의 세계 속 위치와 각 인물의 바닥 위치를 한 번 정하면 모든 컷에서 유지(카메라가 바뀌면 화면 좌우는 달라져도 세계 속 위치는 같음). 지나간 배경 물체가 이유 없이 다시 나오지 않게. 같은 공간을 반대편에서 찍는 쇼트(리버스)의 배경은 같은 방의 반대쪽 벽입니다 — 어느 쪽 벽이 보이는지 적으세요.\n` +
                 `  · 크기와 움직임 방식: 인물의 키 순서와 대략의 키(예: 165cm), 큰 소품·탈것·생물의 크기(예: 5m 기계, 2m 괴물)와 움직이는 방식(걷기·네 발 질주·도약 등)을 한 번 정해 모든 컷에서 유지.\n` +
                 `  · 의상·소품: 인물의 의상은 설정 그대로, 바뀌는 소품(건네는 물건, 벗는 옷 등)은 바뀌는 컷과 그 뒤 상태를 정하고 그 뒤 컷에서 계속 유지.\n` +
@@ -816,6 +818,58 @@ async function consultMessages(job: JobRow, data: ProjectData): Promise<Anthropi
 }
 
 /** Execute one queued job. Never throws — failures are written to the row. */
+/** What the jump check finds in a proposed storyboard (as it would be once applied). */
+const storyboardJumps = (data: ProjectData, out: StoryboardOutT) => cutWarnings(applyStoryboard(data, out)).filter((w) => w.kind !== "reason");
+
+/**
+ * One more pass when the design shows the same picture twice across a cut (the same people from the same direction,
+ * a size one step apart) or a run of alike shots: the AI gets the app's findings and fixes those cuts. The revision
+ * is kept only when it has fewer jumps; a failed revision keeps the first design.
+ */
+type ClaudeResult = Awaited<ReturnType<typeof callClaude>>;
+async function reviseJumps(data: ProjectData, schema: z.ZodType, first: Anthropic.Beta.BetaMessageParam, result: ClaudeResult): Promise<ClaudeResult> {
+  const found = storyboardJumps(data, result.output as StoryboardOutT);
+  if (!found.some((w) => w.kind === "jump")) return result;
+  const auto = data.expressionSetup.autoLength;
+  try {
+    const again = await callClaude(
+      schema,
+      BASE_SYSTEM,
+      [
+        first,
+        { role: "assistant", content: JSON.stringify(result.output) },
+        {
+          role: "user",
+          content:
+            `앱의 점프 검사가 이 설계에서 컷이 바뀌어도 같은 그림이 튀어 보이는 곳을 찾았습니다(컷 설계의 size·view·subject 기준):\n${found.map((w) => `- ${w.message}`).join("\n")}\n\n` +
+            `컷 분할 원칙 ③·⑤대로 이 곳들을 고친 설계 전체를 다시 주세요. 컷마다 '새로 읽는 것'을 다시 보고: 새로 보일 것이 없으면 ${
+              auto ? "두 컷을 한 쇼트로 합치고(컷 수와 seconds도 다시 맞춤)" : "컷 수가 정해져 있으니(직접 정함) 합치지 말고 한 컷의 역할을 반응·인서트·관계 쪽으로 바꾸고"
+            }, 있으면 카메라 방향을 바꾸세요 — 축의 같은 쪽 안에서 말하는 사람 어깨 너머로 듣는 사람의 정면 3/4, 그 리버스, 손·접촉 인서트, 또는 크기를 두 단계 이상. ` +
+            `camera 글과 size·view·subject를 함께 고치고, 바뀐 컷의 state '시작'·'끝'과 이웃 컷의 연결이 이어지게 하세요. 문제없는 컷은 그대로 두고, summary 끝에 무엇을 고쳤는지 한 줄로 덧붙이세요.`,
+        },
+      ],
+      "medium",
+    );
+    const left = storyboardJumps(data, again.output as StoryboardOutT).filter((w) => w.kind === "jump").length;
+    const before = found.filter((w) => w.kind === "jump").length;
+    console.info(`[ai] storyboard jump check: ${before} → ${left} after one revision`);
+    if (left >= before) return result;
+    return {
+      output: again.output,
+      usage: {
+        ...again.usage,
+        input: result.usage.input + again.usage.input,
+        output: result.usage.output + again.usage.output,
+        cacheRead: result.usage.cacheRead + again.usage.cacheRead,
+        cacheWrite: result.usage.cacheWrite + again.usage.cacheWrite,
+      },
+    };
+  } catch (e) {
+    console.warn(`[ai] storyboard jump revision failed, the first design is kept: ${e instanceof Error ? e.message : e}`);
+    return result;
+  }
+}
+
 export async function runJob(jobId: string) {
   const sb = supabaseAdmin();
   const { data: job } = await sb.from("ai_jobs").select("*").eq("id", jobId).maybeSingle<JobRow>();
@@ -843,7 +897,12 @@ export async function runJob(jobId: string) {
       // (Effort stays fixed per kind: changing it would also miss the prompt cache.)
       const effort =
         job.kind === "write_dialogue" || job.kind === "plan_acting" || job.kind === "check_prompt" || job.kind === "check_acting" || job.kind === "write_english" ? "medium" : "high";
-      result = await callClaude(req.schema, BASE_SYSTEM, [{ role: "user", content: cacheThroughLastImage(req.content) }], effort);
+      const started = Date.now();
+      const first: Anthropic.Beta.BetaMessageParam = { role: "user", content: cacheThroughLastImage(req.content) };
+      result = await callClaude(req.schema, BASE_SYSTEM, [first], effort);
+      // 컷 분할 (Shot-X): the app's own jump check reads the storyboard design; what it finds goes back once to be fixed
+      if (job.kind === "design_expressions" && data.mode === "storyboard" && Date.now() - started < 6 * 60_000)
+        result = await reviseJumps(data, req.schema, first, result);
     }
     const u = result.usage;
     // the model that answered (a server-side fallback can answer with another model than asked)

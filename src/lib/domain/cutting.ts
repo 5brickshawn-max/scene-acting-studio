@@ -46,6 +46,36 @@ export const SHOT_SIZE_SHORT_EN: Record<ShotSize, string> = {
 };
 
 /**
+ * Where the camera looks from, around the main subject (the horizontal angle). A cut that keeps the direction and
+ * changes the size by only one step shows nearly the same picture again — the jump the Shot-X study warns about.
+ */
+export const SHOT_VIEWS = ["front", "front_3q", "side", "back_3q", "ots", "pov", "top"] as const;
+export type ShotView = (typeof SHOT_VIEWS)[number];
+
+export const SHOT_VIEW_LABEL: Record<ShotView, string> = {
+  front: "정면",
+  front_3q: "정면 3/4",
+  side: "측면 (옆모습)",
+  back_3q: "뒤 3/4 (등 너머)",
+  ots: "어깨 너머 (상대 어깨 너머로)",
+  pov: "인물 시점 (POV)",
+  top: "수직 부감 (위에서)",
+};
+
+export const SHOT_VIEW_EN: Record<ShotView, string> = {
+  front: "from the front",
+  front_3q: "from a three-quarter front angle",
+  side: "from the side (profiles)",
+  back_3q: "from behind at three-quarter",
+  ots: "over the other character's shoulder",
+  pov: "from a character's point of view",
+  top: "straight down from above",
+};
+
+/** The main subject is two or more people framed together (a two-shot or a group). */
+export const GROUP_SUBJECT = "group";
+
+/**
  * How a shot joins the one before it. The continuous joins (action … reestablish) must read as the same moment
  * going on; a time cut, a change of place and an intended jump are breaks the audience is told about.
  */
@@ -101,9 +131,9 @@ export const CUT_PRINCIPLES_KO = [
   `컷 분할 원칙 (튀거나 점프가 생기지 않게 — Shot-X 연출 스터디):`,
   `① 비트로 나눕니다: 시나리오의 줄바꿈·시간이 아니라 인물의 목표·전략·알아차림·감정이 바뀌는 지점, 곧 관객이 새로 알게 되는 정보가 바뀌는 곳에서 컷을 나눕니다. 한 동작의 중간 자세(준비 → 동작 → 접촉)를 여러 컷으로 쪼개지 마세요 — 몸이 짧게 도약하는 점프로 보입니다. 한 쇼트에서 읽히는 작은 동작들은 그 컷의 장면 묘사로 묶습니다. 컷하는 이유를 한 문장으로 쓰지 못하면 앞 컷과 합칩니다.`,
   `② 쇼트마다 역할(공간 소개·접촉·깨달음·반응·원인 인서트·결과·관계 변화·여운)과 먼저 볼 대상 하나를 정하고, 그 대상이 읽히는 크기·위치·각도로 구도를 고릅니다(손이 핵심이면 손이 판독되는 크기, 침묵이 핵심이면 듣는 얼굴). 거리(샷 크기)·각도·높이는 보여 줄 정보에 따라 따로 정합니다.`,
-  `③ 같은 대상을 비슷한 크기로 조금만 다른 각도에서 잇따라 잡지 마세요(점프 컷). 컷마다 '새로 읽는 것'이 있어야 하고, 있으면 크기(두 단계 안팎)·시점·주목 대상을 분명히 바꿉니다. 카메라를 다양하게 보이려고 바꾸지는 않습니다. 감정이 지속되는 순간에 머무르는 것은 이유가 있을 때만.`,
+  `③ 같은 대상을 비슷한 크기로 조금만 다른 각도에서 잇따라 잡지 마세요(점프 컷). 같은 방향(예: 측면 투샷)에서 크기만 한 단계 바꾼 컷(바스트 → 클로즈업), 앞 컷이 트랙인으로 끝난 구도와 거의 같은 구도로 시작하는 컷은 새 쇼트가 아니라 같은 그림이 튀는 것입니다. 컷마다 '새로 읽는 것'이 있어야 하고, 있으면 방향(정면 3/4·어깨 너머·리버스·측면·인물 시점)이나 크기(두 단계 이상)·주목 대상을 분명히 바꿉니다. 새로 읽는 것이 없으면 두 컷을 한 쇼트로 합치고 그 안의 변화는 카메라 이동이나 글로 씁니다. 카메라를 다양하게 보이려고만 바꾸지는 않고, 감정이 지속되는 순간에 머무르는 것은 이유가 있을 때만.`,
   `④ 관계를 보여 줄 기회: 첫 쇼트나 그 장면에 새 인물이 들어올 때, 자세·관계가 크게 바뀐 뒤에는 가까운 컷을 이어 가기 전에 관계가 읽히는 넓은 구도(다시 보여 주기)를 둡니다.`,
-  `⑤ 축과 시선: 대화 축과 진행 축(달리기·낙하의 방향)을 구별해 유지하고, 시선 연결은 방향뿐 아니라 대상과 높이까지 맞춥니다(내려다보면 다음 컷의 대상은 그 높이에서 올려다봄).`,
+  `⑤ 축과 시선: 대화 축과 진행 축(달리기·낙하의 방향)을 구별해 유지하고, 시선 연결은 방향뿐 아니라 대상과 높이까지 맞춥니다(내려다보면 다음 컷의 대상은 그 높이에서 올려다봄). 180도 축을 지킨다는 것은 인물의 화면 좌우를 지킨다는 뜻이지 카메라가 늘 같은 자리(같은 측면)에 있다는 뜻이 아닙니다: 축의 같은 쪽 반원 안에서 정면 3/4, 한 사람의 어깨 너머로 다른 사람의 얼굴(리버스), 측면, 높이를 바꿔 쓸 수 있습니다. 두 사람이 가까이 마주한 장면을 측면 투샷만으로 되풀이하지 말고, 관계는 투샷으로, 말이 닿는 순간은 듣는 사람의 정면 3/4(말하는 사람 어깨 너머)으로, 손·접촉은 인서트로 나누세요.`,
   `⑥ 동작 연결은 자세 복사가 아니라 사건의 접점(손이 닿는 순간, 부딪히는 순간)을 잇습니다. 같은 손·같은 소품·같은 지지 부위가 같은 역할을 이어 가고, 이유 없이 손이 바뀌거나 소품이 옮겨지면 오류입니다. 뒤 컷은 앞 컷에서 동작이 도달한 단계부터 이어 갑니다(다시 시작하거나 되풀이하지 않음).`,
   `⑦ 인서트(손·소품·접촉 클로즈업)에는 원인이나 의미를 맡기고, 다음 컷이 그 결과(낙하·반응)를 보여 줍니다. 의미 없는 장식 인서트는 쓰지 않습니다.`,
   `⑧ 대사는 말하는 사람과 듣는 사람 사이에서: 대사 한 줄마다 화자 얼굴로 자동으로 바꾸지 말고, 말이 상대에게 일으키는 반응이 핵심이면 듣는 얼굴을 보여 주고 대사는 화면 밖에서 이어지게 합니다. 말하는 사람의 표정이 진실을 드러낼 때는 화자에 머뭅니다.`,
@@ -126,15 +156,17 @@ export type ShotPlan = {
   join: JoinKind | "";
   bridge: string;
   size: ShotSize | "";
-  /** the main subject: a cast member id, "" = the place, a prop or nobody in particular */
+  /** where the camera looks from (around the main subject) */
+  view: ShotView | "";
+  /** the main subject: a cast member id, GROUP_SUBJECT (two or more people together), "" = the place or a prop */
   subject: string;
 };
 
-export const BLANK_SHOT_PLAN: ShotPlan = { role: "", reason: "", focus: "", join: "", bridge: "", size: "", subject: "" };
+export const BLANK_SHOT_PLAN: ShotPlan = { role: "", reason: "", focus: "", join: "", bridge: "", size: "", view: "", subject: "" };
 
 /** The plan has something in it (older designs have none). */
 export const hasShotPlan = (p: ShotPlan | undefined): p is ShotPlan =>
-  Boolean(p && (p.role.trim() || p.reason.trim() || p.focus.trim() || p.join || p.bridge.trim() || p.size));
+  Boolean(p && (p.role.trim() || p.reason.trim() || p.focus.trim() || p.join || p.bridge.trim() || p.size || p.view));
 
 /** One line of the plan in Korean (AI context, English sources). */
 export function shotPlanText(p: ShotPlan | undefined, castName: (id: string) => string = (id) => id): string {
@@ -146,23 +178,30 @@ export function shotPlanText(p: ShotPlan | undefined, castName: (id: string) => 
     p.join && `연결 ${JOIN_LABEL[p.join]}${p.bridge.trim() ? ` (단서: ${p.bridge.trim()})` : ""}`,
     !p.join && p.bridge.trim() && `이어 받을 단서 ${p.bridge.trim()}`,
     p.size && `크기 ${SHOT_SIZE_LABEL[p.size]}`,
-    p.subject && `주 대상 ${castName(p.subject)}`,
+    p.view && `방향 ${SHOT_VIEW_LABEL[p.view]}`,
+    p.subject && `주 대상 ${p.subject === GROUP_SUBJECT ? "여러 인물(투샷·그룹)" : castName(p.subject)}`,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-export type CutWarning = { panel: number; message: string };
+/** jump: the same picture again (a jump cut) · repeat: a run of alike shots · reason: a cut with no reason */
+export type CutWarning = { panel: number; kind: "jump" | "repeat" | "reason"; message: string };
+
+const sizeStep = (a: ShotSize, b: ShotSize) => Math.abs(SHOT_SIZES.indexOf(a) - SHOT_SIZES.indexOf(b));
 
 /**
- * What the app can point out by itself (Shot-X §8 D): the same subject at the same size right after itself (a jump
- * cut), a run of three shots at one size, a cut with no reason. Candidates to review, not errors: an intended cut
- * may meet them, and a cut without them may still be weak.
+ * What the app can point out by itself (Shot-X §8 D): the same people from the same direction at a size only one step
+ * apart (a jump cut), the same subject at the same size twice, a run of three shots at one size or from one
+ * direction, a cut with no reason. Candidates to review, not errors: an intended cut may meet them, and a cut
+ * without them may still be weak.
  */
 export function cutWarnings(data: Pick<ProjectData, "mode" | "expressions" | "cast">): CutWarning[] {
   if (data.mode !== "storyboard") return [];
   const out: CutWarning[] = [];
-  const name = (id: string) => data.cast.find((c) => c.id === id)?.name.trim() || "같은 인물";
+  const who = (id: string) => (id === GROUP_SUBJECT ? "두 사람(투샷)" : data.cast.find((c) => c.id === id)?.name.trim() || "같은 인물");
+  // the same people on screen: the same subject, or a two-shot next to a shot of one of them
+  const samePeople = (a: string, b: string) => Boolean(a && b && (a === b || a === GROUP_SUBJECT || b === GROUP_SUBJECT));
   const ex = data.expressions;
   ex.forEach((e, i) => {
     if (i === 0) return;
@@ -170,19 +209,40 @@ export function cutWarnings(data: Pick<ProjectData, "mode" | "expressions" | "ca
     const q = ex[i - 1].shotPlan;
     if (!hasShotPlan(p) || !hasShotPlan(q)) return;
     const broken = BREAKS.has(p.join);
-    if (!broken && p.size && p.size === q.size && p.subject && p.subject === q.subject)
+    const pair = `${i}→${i + 1}번 컷`;
+    let jump = false;
+    if (!broken && p.view && p.view === q.view && p.size && q.size && p.size !== "insert" && q.size !== "insert" && sizeStep(p.size, q.size) <= 1 && samePeople(p.subject, q.subject)) {
+      jump = true;
       out.push({
         panel: i + 1,
-        message: `${i}→${i + 1}번 컷: ${name(p.subject)}을(를) 같은 크기(${SHOT_SIZE_LABEL[p.size]})로 잇따라 잡아 점프로 보이기 쉽습니다. 새로 보이는 것이 없으면 두 컷을 합치고, 있으면 크기·시점·먼저 볼 대상을 분명히 바꾸세요.`,
+        kind: "jump",
+        message: `${pair}: ${who(p.subject === q.subject ? p.subject : GROUP_SUBJECT)}을(를) 같은 방향(${SHOT_VIEW_LABEL[p.view]})에서 ${
+          p.size === q.size ? `같은 크기(${SHOT_SIZE_LABEL[p.size]})로` : `크기만 한 단계(${SHOT_SIZE_LABEL[q.size].split(" (")[0]} → ${SHOT_SIZE_LABEL[p.size].split(" (")[0]}) 바꿔`
+        } 잇따라 잡아, 새 쇼트가 아니라 같은 그림이 튀는 것처럼 보입니다. 새로 보이는 것이 없으면 두 컷을 한 쇼트로 합치고, 있으면 방향(정면 3/4·어깨 너머·리버스)이나 크기(두 단계 이상)·먼저 볼 대상을 분명히 바꾸세요.`,
+      });
+    }
+    if (!jump && !broken && p.size && p.size === q.size && p.subject && p.subject === q.subject)
+      out.push({
+        panel: i + 1,
+        kind: "jump",
+        message: `${pair}: ${who(p.subject)}을(를) 같은 크기(${SHOT_SIZE_LABEL[p.size]})로 잇따라 잡아 점프로 보이기 쉽습니다. 새로 보이는 것이 없으면 두 컷을 합치고, 있으면 크기·방향·먼저 볼 대상을 분명히 바꾸세요.`,
       });
     const r = i >= 2 ? ex[i - 2].shotPlan : undefined;
-    if (!broken && i >= 2 && hasShotPlan(r) && p.size && p.size === q.size && q.size === r.size && !(p.subject && p.subject === q.subject))
+    const run = !broken && i >= 2 && hasShotPlan(r) && !BREAKS.has(q.join);
+    if (run && p.size && p.size === q.size && q.size === r.size && !(p.subject && p.subject === q.subject))
       out.push({
         panel: i + 1,
+        kind: "repeat",
         message: `${i - 1}~${i + 1}번 컷이 모두 ${SHOT_SIZE_LABEL[p.size]}입니다. 비슷한 그림이 정보 없이 이어지지 않는지 보고, 관계·반응·원인·결과 중 무엇을 보여 줄지에 맞춰 크기를 나누세요.`,
       });
+    if (run && p.view && p.view === q.view && q.view === r.view && p.view !== "ots")
+      out.push({
+        panel: i + 1,
+        kind: "repeat",
+        message: `${i - 1}~${i + 1}번 컷이 모두 ${SHOT_VIEW_LABEL[p.view]}에서 찍혀 비슷한 그림이 이어집니다. 180도 축의 같은 쪽 안에서도 정면 3/4·어깨 너머(리버스)·높이를 바꿀 수 있습니다.`,
+      });
     if (!p.reason.trim())
-      out.push({ panel: i + 1, message: `${i + 1}번 컷: 컷하는 이유(이 컷에서 새로 알게 되는 것)가 비어 있습니다. 한 문장으로 쓸 수 없으면 앞 컷과 합치는 것을 검토하세요.` });
+      out.push({ panel: i + 1, kind: "reason", message: `${i + 1}번 컷: 컷하는 이유(이 컷에서 새로 알게 되는 것)가 비어 있습니다. 한 문장으로 쓸 수 없으면 앞 컷과 합치는 것을 검토하세요.` });
   });
   return out;
 }

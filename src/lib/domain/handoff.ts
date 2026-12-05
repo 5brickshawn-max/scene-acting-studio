@@ -14,7 +14,7 @@ import { comboId, MAX_COMBO_PARTS } from "@/lib/combo";
 import { MAX_PRINCIPLES, principleOf } from "./principles";
 import { constraintsFor, dropConstraintRepeats, negativePrompt, directorAngle, directorBackground, directorRig, hasCameraMove, reconcile, type Adjustment } from "./constraints";
 import { freshEnglish } from "./english";
-import { hasShotPlan, JOIN_EN, JOIN_SHORT_EN, SHOT_SIZE_EN, SHOT_SIZE_SHORT_EN, type JoinKind } from "./cutting";
+import { hasShotPlan, JOIN_EN, JOIN_SHORT_EN, SHOT_SIZE_EN, SHOT_SIZE_SHORT_EN, SHOT_VIEW_EN, type JoinKind } from "./cutting";
 import {
   isVoiceOver,
   cutBefore,
@@ -1889,16 +1889,16 @@ function shotPlanEn(data: ProjectData, e: Expression, t: ReturnType<typeof panel
   // a reaction shot holds on the one who listens while the line is heard (J/L cut)
   const speaker = beatActor(data, e).id;
   const listener = p.join === "reaction" && p.subject && p.subject !== speaker && data.cast.some((c) => c.id === p.subject) ? p.subject : "";
-  return { kind, size: p.size, focus: t.focus, bridge: first ? "" : t.bridge, listener };
+  return { kind, size: p.size, view: p.view, focus: t.focus, bridge: first ? "" : t.bridge, listener };
 }
 
 const fit = (t: string, max: number) => (max === Infinity ? clean(t) : clip(t, max) || clean(t).slice(0, max));
 
 /** Pictures: "Shot: medium close-up (chest up) — first read: … — stage the frame so this reads first …" */
 const shotLine = (plan: ReturnType<typeof shotPlanEn>) => {
-  if (!plan || (!plan.size && !plan.focus)) return "";
+  if (!plan || (!plan.size && !plan.view && !plan.focus)) return "";
   const focus = clean(plan.focus);
-  return `Shot: ${[plan.size && SHOT_SIZE_EN[plan.size], focus && `first read: ${noEndDot(focus)} — stage the frame so this reads first (big enough, not covered, the clearest contrast); everything else supports it`].filter(Boolean).join(" — ")}.`;
+  return `Shot: ${[[plan.size && SHOT_SIZE_EN[plan.size], plan.view && SHOT_VIEW_EN[plan.view]].filter(Boolean).join(", "), focus && `first read: ${noEndDot(focus)} — stage the frame so this reads first (big enough, not covered, the clearest contrast); everything else supports it`].filter(Boolean).join(" — ")}.`;
 };
 
 /** Pictures: "How this shot joins the one before: match on action: … — carried over: …" */
@@ -1918,9 +1918,9 @@ const cutNote = (plan: ReturnType<typeof shotPlanEn>, max: number) => {
 
 /** Video, under each shot: "Shot: close-up — first read: …." */
 const shotNote = (plan: ReturnType<typeof shotPlanEn>, max: number) => {
-  if (!plan || (!plan.size && !plan.focus)) return "";
+  if (!plan || (!plan.size && !plan.view && !plan.focus)) return "";
   const focus = max > 0 ? fit(plan.focus, max) : "";
-  return `Shot: ${[plan.size && SHOT_SIZE_SHORT_EN[plan.size], focus && `first read: ${noEndDot(focus)}`].filter(Boolean).join(" — ")}.`;
+  return `Shot: ${[[plan.size && SHOT_SIZE_SHORT_EN[plan.size], plan.view && SHOT_VIEW_EN[plan.view]].filter(Boolean).join(", "), focus && `first read: ${noEndDot(focus)}`].filter(Boolean).join(" — ")}.`;
 };
 
 /** The "끝 / End" part of a hook-up state ("시작: … / 끝: …"), or the whole text when it has no such parts. */

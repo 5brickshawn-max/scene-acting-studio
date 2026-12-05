@@ -2,7 +2,7 @@ import { z } from "zod";
 import { FACING, GAZE, INTENSITY, PITCH, TILT } from "@/lib/domain/project";
 import { AI_FIX_TARGETS, type CheckTextFix } from "@/lib/domain/fixes";
 import { PRINCIPLE_KEYS } from "@/lib/domain/principles";
-import { JOIN_KINDS, SHOT_SIZES } from "@/lib/domain/cutting";
+import { JOIN_KINDS, SHOT_SIZES, SHOT_VIEWS } from "@/lib/domain/cutting";
 
 /** 2-3 priority animation principles for one beat (the field guide's rule: not all eight). */
 const Principles = z
@@ -130,7 +130,7 @@ export const StoryboardOut = z.object({
   continuity: z
     .string()
     .describe(
-      "장면 전체의 연결 규칙(모든 컷이 지킴), 번호 목록: 1) 180도 축 — 주요 인물이 화면 어느 쪽에 서고 서로 어느 방향을 보는지 2) 장소의 지리 — 성문·벽·출구 등이 화면 어느 쪽에 있는지 3) 빛 방향·시간 4) 의상·소품의 상태 변화와 그 변화가 일어나는 컷(예: 4번 컷에서 숄을 건넴 → 5번 컷부터 아이가 숄을 듦) 5) 인물의 이동 경로(어디서 어디로)",
+      "장면 전체의 연결 규칙(모든 컷이 지킴), 번호 목록: 1) 180도 축 — 주요 인물이 화면 어느 쪽에 서고 서로 어느 방향을 보는지(카메라를 한 자리·한 측면에 고정하는 규칙은 쓰지 않음: 축의 같은 쪽 안에서 정면 3/4·어깨 너머·측면을 바꿔 씀) 2) 장소의 지리 — 성문·벽·출구 등이 화면 어느 쪽에 있는지 3) 빛 방향·시간 4) 의상·소품의 상태 변화와 그 변화가 일어나는 컷(예: 4번 컷에서 숄을 건넴 → 5번 컷부터 아이가 숄을 듦) 5) 인물의 이동 경로(어디서 어디로)",
     ),
   panels: z.array(
     z.object({
@@ -148,11 +148,17 @@ export const StoryboardOut = z.object({
       bridge: z
         .string()
         .describe("이어 받을 단서: 앞 컷에서 이 컷으로 이어지는 것 — 같은 손·소품·지지 부위, 시선의 방향과 높이, 진행 방향, 이어지는 소리·대사 중 무엇이 두 컷을 잇는지 한 문장. 첫 컷은 빈 문자열"),
-      size: z.enum(SHOT_SIZES).describe("샷 크기: extreme_wide·wide·full(전신)·medium(허리 위)·medium_close(가슴 위)·close(얼굴)·extreme_close(눈·입)·insert(손·소품·접촉)"),
-      subject: z.number().int().describe("주 대상 인물 번호(1부터). 공간·소품이 주 대상이면 0"),
       title: z.string().describe("컷 제목, 짧게 25자 안팎 (예: 군중이 갈라지며 칼리엘라 등장). 초 단위 시간·카메라 설명은 쓰지 말 것"),
       action: z.string().describe("이 순간 화면 전체에서 일어나는 일: 누가 어디서 무엇을 하는지, 군중·소품, 표정과 자세의 핵심 (2~4문장)"),
       camera: z.string().describe("이 쇼트의 카메라: 샷 크기·앵글·높이, 쇼트 안에서 움직이면 그 한 가지 이동(시작 구도 → 끝 구도) (한 문장)"),
+      // the camera summed up (its key framing — the end framing when it moves): what the app's jump check compares
+      size: z
+        .enum(SHOT_SIZES)
+        .describe("camera의 핵심 구도(움직이면 끝 구도)의 샷 크기 그대로: extreme_wide·wide·full(전신)·medium(허리 위)·medium_close(가슴 위)·close(얼굴)·extreme_close(눈·입)·insert(손·소품·접촉)"),
+      view: z
+        .enum(SHOT_VIEWS)
+        .describe("camera의 핵심 구도가 주 대상을 보는 방향 그대로: front(정면)·front_3q(정면 3/4)·side(측면·옆모습)·back_3q(뒤 3/4)·ots(상대 어깨 너머)·pov(인물 시점)·top(수직 부감)"),
+      subject: z.number().int().describe("주 대상: 인물 번호(1부터), 두 사람 이상을 함께 잡는 투샷·그룹이면 -1, 공간·소품이면 0"),
       state: z
         .string()
         .describe(
@@ -413,7 +419,7 @@ export type CharacterOutT = z.infer<typeof CharacterOut>;
 export type SceneComposeOutT = z.infer<typeof SceneComposeOut>;
 export type ExpressionsOutT = z.infer<typeof ExpressionsOut>;
 type StoryboardPanelT = z.infer<typeof StoryboardOut>["panels"][number];
-type ShotPlanKeys = "role" | "reason" | "focus" | "join" | "bridge" | "size" | "subject";
+type ShotPlanKeys = "role" | "reason" | "focus" | "join" | "bridge" | "size" | "view" | "subject";
 /** A storyboard proposal; ones saved before the cut plan (Shot-X, 2026-12-04) have no plan fields. */
 export type StoryboardOutT = Omit<z.infer<typeof StoryboardOut>, "panels"> & {
   panels: (Omit<StoryboardPanelT, ShotPlanKeys> & Partial<Pick<StoryboardPanelT, ShotPlanKeys>>)[];

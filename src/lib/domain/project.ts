@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { estimateSpeechSeconds } from "./speech";
 import type { ScenarioEstimate } from "./scenario";
-import { BLANK_SHOT_PLAN, cutWarnings, JOIN_KINDS, SHOT_SIZES } from "./cutting";
+import { BLANK_SHOT_PLAN, cutWarnings, JOIN_KINDS, SHOT_SIZES, SHOT_VIEWS } from "./cutting";
 
 /** The five workflow steps. Index = step number. */
 export const STEPS = ["출연진", "표정", "대사", "액팅", "영상 프롬프트"] as const;
@@ -192,6 +192,7 @@ export const ExpressionSchema = z.object({
       join: z.enum(["", ...JOIN_KINDS]).default(""),
       bridge: z.string().default(""),
       size: z.enum(["", ...SHOT_SIZES]).default(""),
+      view: z.enum(["", ...SHOT_VIEWS]).default(""),
       subject: z.string().default(""),
     })
     .default({ ...BLANK_SHOT_PLAN }),

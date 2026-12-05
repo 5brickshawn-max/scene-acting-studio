@@ -2,7 +2,7 @@
  * always an explicit user action; fields can be picked individually. */
 import { MAX_PRINCIPLES, principleOf } from "./principles";
 import { VIDEO_LIMIT_SECONDS } from "./scenario";
-import { JOIN_KINDS, SHOT_SIZES, type JoinKind, type ShotPlan, type ShotSize } from "./cutting";
+import { GROUP_SUBJECT, JOIN_KINDS, SHOT_SIZES, SHOT_VIEWS, type JoinKind, type ShotPlan, type ShotSize, type ShotView } from "./cutting";
 import type { ActingOutT, CharacterOutT, DialogueOutT, ExpressionsOutT, SceneComposeOutT, StoryboardOutT } from "@/lib/ai/schemas";
 import {
   MAX_EXPRESSIONS,
@@ -240,10 +240,11 @@ export function applyStoryboard(data: ProjectData, out: StoryboardOutT, indexes?
 
 /** 컷 설계 (Shot-X) of one proposed panel; null for a proposal made before the plan existed. */
 function shotPlanOf(data: ProjectData, o: StoryboardOutT["panels"][number], i: number): ShotPlan | null {
-  const has = [o.role, o.reason, o.focus, o.bridge].some((x) => typeof x === "string" && x.trim()) || o.join || o.size;
+  const has = [o.role, o.reason, o.focus, o.bridge].some((x) => typeof x === "string" && x.trim()) || o.join || o.size || o.view;
   if (!has) return null;
   const join = (JOIN_KINDS as readonly string[]).includes(o.join ?? "") ? (o.join as JoinKind) : "";
   const size = (SHOT_SIZES as readonly string[]).includes(o.size ?? "") ? (o.size as ShotSize) : "";
+  const view = (SHOT_VIEWS as readonly string[]).includes(o.view ?? "") ? (o.view as ShotView) : "";
   return {
     role: (o.role ?? "").trim(),
     reason: (o.reason ?? "").trim(),
@@ -252,7 +253,9 @@ function shotPlanOf(data: ProjectData, o: StoryboardOutT["panels"][number], i: n
     join: i === 0 ? "open" : join === "open" ? "" : join,
     bridge: i === 0 ? "" : (o.bridge ?? "").trim(),
     size,
-    subject: (o.subject && data.cast[o.subject - 1]?.id) || "",
+    view,
+    // -1: two or more people framed together
+    subject: o.subject === -1 ? GROUP_SUBJECT : (o.subject && o.subject > 0 && data.cast[o.subject - 1]?.id) || "",
   };
 }
 

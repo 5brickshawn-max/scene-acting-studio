@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { JOIN_LABEL, SHOT_SIZE_LABEL } from "@/lib/domain/cutting";
+import { useMemo, useState } from "react";
+import { cutWarnings, JOIN_LABEL, SHOT_SIZE_LABEL, SHOT_VIEW_LABEL } from "@/lib/domain/cutting";
 import type { ActingOutT, CharacterOutT, DialogueOutT, ExpressionsOutT, SceneComposeOutT, SheetCheckOutT, StoryboardOutT, ActingCheckOutT } from "@/lib/ai/schemas";
 import { JOB_LABEL, type JobKind } from "@/lib/ai/schemas";
 import { composeStructure, applyActing, applyCharacter, applyComposition, applyDialogue, applyExpressions, applyStoryboard, storyboardAutoLength, applyTextFixes, applyActingFixes, type ActingFix, type CharacterField, type ComposeField } from "@/lib/domain/apply";
@@ -370,6 +370,8 @@ export function StoryboardProposal({ job, out }: { job: JobView; out: Storyboard
   const count = auto ? out.panels.length : doc.data.expressionSetup.count;
   const resized = auto && (out.panels.length !== doc.data.expressionSetup.count || Math.abs(out.duration - doc.data.acting.duration) >= 0.5);
   const [picked, setPicked] = useState<Set<number>>(new Set(out.panels.map((_, i) => i).filter((i) => i < count)));
+  // 점프 후보: what the whole design would show once applied (same people, same direction, a size one step apart…)
+  const jumps = useMemo(() => cutWarnings(applyStoryboard(doc.data, out)), [doc.data, out]);
   return (
     <ProposalShell
       job={job}
@@ -392,6 +394,16 @@ export function StoryboardProposal({ job, out }: { job: JobView; out: Storyboard
       )}
       {!auto && out.panels.length !== count && (
         <p className="notice notice-warn">설정한 컷 수는 {count}개인데 AI가 {out.panels.length}개를 제안했습니다. 앞에서부터 {count}개까지만 적용됩니다.</p>
+      )}
+      {jumps.length > 0 && (
+        <div className="notice notice-warn text-[14px]">
+          <div className="font-semibold mb-1">이 설계에서 튀어 보일 수 있는 곳 {jumps.length}건 — 적용 뒤 컷 카드에서 고치거나, 대화로 이 컷들의 방향·크기를 바꾸거나 합쳐 달라고 하세요</div>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {jumps.map((w, k) => (
+              <li key={k}>{w.message}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {out.continuity?.trim() && (
         <div className="rounded-lg bg-white border border-line p-3 text-[14px]">
@@ -431,7 +443,8 @@ export function StoryboardProposal({ job, out }: { job: JobView; out: Storyboard
                   <span className="block">{p.action}</span>
                   <span className="block text-muted">
                     {i > 0 ? `✂ ${p.join && p.join !== "open" ? JOIN_LABEL[p.join] : "새 쇼트"}${p.bridge ? ` (단서: ${p.bridge})` : ""} · ` : ""}
-                    {p.size ? `${SHOT_SIZE_LABEL[p.size]} · ` : ""}카메라: {p.camera}
+                    {p.size ? `${SHOT_SIZE_LABEL[p.size]} · ` : ""}
+                    {p.view ? `${SHOT_VIEW_LABEL[p.view]} · ` : ""}카메라: {p.camera}
                   </span>
                   {p.state && <span className="block text-muted">연결: {p.state}</span>}
                   {speaker && <span className="block text-muted">말하는 인물: {castLabel(doc.data, speaker.id)}</span>}
