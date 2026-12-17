@@ -32,7 +32,7 @@ import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
-import { AiButton, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
+import { AiButton, NO_ASSETS, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
 
 type EpDoc = Doc<EpisodeData, EpStage>;
 const OPS = { parse: parseEpisode, reopen: (d: EpisodeData, stage: EpStage) => editEpStage(d, stage, (x) => x) };
@@ -97,7 +97,7 @@ export function EpisodeEditor(props: {
     });
   }, [chain, jobs.jobs, doc.data, ask]);
 
-  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask]);
+  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask, ...NO_ASSETS, flush: doc.flush }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask, doc.flush]);
   const d = doc.data;
   const running = jobs.jobs.filter(active).length;
   const openStages = STAGES.filter((s) => stageStatus(series, s) !== "approved");

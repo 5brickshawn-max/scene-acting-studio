@@ -4,7 +4,7 @@
  * The browser applies it to the document (lib/series/jobs.ts).
  */
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { callClaude, CLAUDE_BUDGET_MS } from "@/lib/ai/run";
+import { callClaude, imageBlocks, CLAUDE_BUDGET_MS } from "@/lib/ai/run";
 import { aiErrorLog, aiErrorMessage } from "@/lib/ai/errors";
 import {
   FORMAT_ASPECT,
@@ -59,8 +59,8 @@ async function sourceText(d: SeriesData): Promise<string> {
 const list = (items: string[]) => items.filter((x) => x.trim()).map((x) => `- ${x}`).join("\n");
 
 /** The series as later stages read it: only what is decided (adopted, written), stage by stage. */
-export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" | "plan" | "characters" | "all" = "all"): string {
-  const order = ["idea", "logline", "world", "plan", "characters", "all"];
+export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" | "plan" | "style" | "characters" | "all" = "all"): string {
+  const order = ["idea", "logline", "world", "plan", "style", "characters", "all"];
   const has = (k: string) => order.indexOf(upTo) >= order.indexOf(k);
   const out: string[] = [];
   out.push(
@@ -76,6 +76,7 @@ export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" 
       `[세계관·배경]\n${w.summary}\n시대: ${w.era}\n장소: ${w.place}\n대사 언어: ${w.language || "한국어"}${w.life ? `\n사회·생활: ${w.life}` : ""}${w.look ? `\n모습: ${w.look}` : ""}${w.tone ? `\n톤: ${w.tone}` : ""}${w.rules.length ? `\n규칙:\n${list(w.rules)}` : ""}${w.taboos.length ? `\n나오면 안 되는 것:\n${list(w.taboos)}` : ""}`,
     );
   if (has("plan") && d.synopsis.trim()) out.push(`[시놉시스]\n${d.synopsis}`);
+  if (has("style") && (d.style.description.trim() || d.style.prompt.trim())) out.push(`[스타일(화풍)]\n${d.style.description}${d.style.prompt.trim() ? `\n스타일 프롬프트: ${d.style.prompt}` : ""}`);
   if (has("characters") && d.characters.some((c) => c.name.trim()))
     out.push(
       `[캐릭터]\n${d.characters
@@ -112,9 +113,38 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
       return `${seriesContext(d, "plan")}${
         d.characters.some((c) => c.name.trim()) ? `\n\n[지금 있는 캐릭터 — 다시 만드는 것이니 살릴 점은 살리고 고치세요]\n${list(d.characters.map((c) => `${c.name} (${ROLE_LABEL[c.role]}): ${c.intro}`))}` : ""
       }\n\n이 작품의 캐릭터를 만드세요: 주인공과 조연, 회차 구성에 필요한 단역까지. 외형과 의상은 그림의 기준이 되니 체형·얼굴·머리·색·옷을 그릴 수 있게 구체적으로 쓰고, 인물끼리 실루엣과 색이 한눈에 구별되게 하세요. 말투는 대본에서 바로 쓸 수 있게 예를 들어 쓰세요.${note(input)}`;
+    case "sx_style":
+      return `${seriesContext(d, "plan")}${d.style.description.trim() ? `\n\n[지금의 화풍 설명 — 다시 쓰는 것이니 살릴 점은 살리세요]\n${d.style.description}` : ""}\n\n이 작품의 화풍을 정하세요. 작품 전체의 모든 그림과 영상이 이 화풍 하나로 그려집니다. ${
+        d.style.refAssetIds.length
+          ? "위 화풍 참고 그림에서 그리는 방식만 읽어 옮기세요: 선의 굵기와 성격, 색과 채도, 명암을 넣는 법, 질감, 인물의 등신과 얼굴 그리는 법, 배경의 밀도. 그림에 나온 인물·장소·소재는 옮기지 않습니다."
+          : "형식과 시청층, 세계관의 톤에 맞는 화풍을 제안하세요. AI 영상으로 움직일 때 무너지지 않게 형태가 단순하고 또렷한 쪽이 좋습니다."
+      } 한국어 설명과, 그림 모델에 그대로 보낼 영어 스타일 프롬프트를 함께 쓰세요.${note(input)}`;
+    case "sx_world_look":
+      return `${seriesContext(d, "world")}\n\n위 참고 그림은 팀이 이 작품의 세계를 위해 모은 것입니다(의상·건축·거리·소품). 그림에 보이는 것을 읽어 세계관의 ‘모습’ 칸을 다시 쓰세요: 의상·머리, 건축·거리, 소품·탈것을 색·재질·모양까지. 지금의 ‘모습’에 적힌 것 가운데 그림과 어긋나지 않는 내용은 살리고, 그림과 다른 내용은 그림 쪽으로 고칩니다. 그림에 없는 것을 지어내지 마세요.${note(input)}`;
+    case "sx_char_look": {
+      const c = d.characters.find((x) => x.id === input.characterId);
+      return `${seriesContext(d, "plan")}\n\n[읽을 캐릭터]\n${c?.name} (${c ? ROLE_LABEL[c.role] : ""}) — ${c?.intro}\n지금의 외형: ${c?.appearance || "(없음)"}\n지금의 의상: ${c?.costume || "(없음)"}\n\n위 그림은 이 캐릭터의 참고 그림입니다. 그림에 보이는 대로 외형과 기본 의상을 쓰세요 — 다른 사람이 이 글만 읽고도 같은 인물을 그릴 수 있게 체형·등신, 얼굴, 머리 모양과 색, 피부색, 옷의 종류·색·무늬, 장신구를 구체적으로. 그림과 지금의 글이 다르면 그림이 기준입니다. 그림에 보이지 않는 것은 지금의 글에서 가져오되 지어내지 않습니다.${note(input)}`;
+    }
     default:
       return "";
   }
+}
+
+/** The pictures a job reads (labelled, in order). */
+function seriesPictures(kind: PlanJob, d: SeriesData, input: PlanInputT) {
+  if (kind === "sx_style") return { items: d.style.refAssetIds.map((id, i) => ({ assetId: id, label: `[화풍 참고 그림 ${i + 1} — 그리는 방식만 참고]` })), side: 1568 };
+  if (kind === "sx_world_look") {
+    if (!d.world.refAssetIds.length) throw new Error("세계관 참고 그림이 없습니다. 그림을 올린 뒤 다시 시도하세요.");
+    return { items: d.world.refAssetIds.map((id, i) => ({ assetId: id, label: `[세계관 참고 그림 ${i + 1}]` })), side: 1024 };
+  }
+  if (kind === "sx_char_look") {
+    const c = d.characters.find((x) => x.id === input.characterId);
+    if (!c) throw new Error("캐릭터를 찾을 수 없습니다(지워졌을 수 있습니다).");
+    const pics = [...(c.imageAssetId ? [{ assetId: c.imageAssetId, label: `[${c.name || "이 캐릭터"}의 기준 그림]` }] : []), ...c.refAssetIds.filter((id) => id !== c.imageAssetId).map((id, i) => ({ assetId: id, label: `[${c.name || "이 캐릭터"}의 참고 그림 ${i + 1}]` }))];
+    if (!pics.length) throw new Error("이 캐릭터의 참고 그림이 없습니다. 그림을 올린 뒤 다시 시도하세요.");
+    return { items: pics, side: 1568 };
+  }
+  return { items: [], side: 1568 };
 }
 
 /** `number`: where the episode stands in the plan now (the plan may have been reordered since the episode was made). */
@@ -158,12 +188,16 @@ export async function runPlanJob(jobId: string) {
     const what = docKind(ver?.data);
     let text: string;
     let src = "";
+    let pictures: Awaited<ReturnType<typeof imageBlocks>> = [];
     if (what === "series") {
       const read = readSeries(ver?.data);
       if (read.recovered || kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
       src = await sourceText(read.data);
       if (kind === "sx_scenario" && !src.trim()) throw new Error("시나리오 원고가 없습니다. 원고를 올린 뒤 다시 시도하세요.");
       text = seriesRequest(kind, read.data, src, job.input ?? {});
+      const pics = seriesPictures(kind, read.data, job.input ?? {});
+      pictures = await imageBlocks(pics.items, pics.side);
+      if (pics.items.length && !pictures.length) throw new Error("참고 그림을 읽지 못했습니다. 그림 파일(JPG·PNG·WebP)인지 확인하고 다시 올려 보세요.");
     } else if (what === "episode") {
       const read = readEpisode(ver?.data);
       if (read.recovered || !kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
@@ -175,7 +209,7 @@ export async function runPlanJob(jobId: string) {
     } else throw new Error("이 작업은 시리즈 작품에서만 쓸 수 있습니다.");
 
     // the scenario comes first and is the same for every job of the series: cached, so the next stage reads it cheaply
-    const content = [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), { type: "text" as const, text }];
+    const content = [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), ...pictures, { type: "text" as const, text }];
     const result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], "medium", deadline);
     const u = result.usage;
     console.info(`[ai] ${kind} (${u.model}): input ${u.input} (cache read ${u.cacheRead}, cache write ${u.cacheWrite}), output ${u.output}`);

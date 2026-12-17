@@ -3,13 +3,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
-import type { JobView } from "@/lib/types";
+import type { AssetView, JobView } from "@/lib/types";
 import {
   FORMAT_ASPECT,
   FORMAT_LABEL,
   STAGES,
   STAGE_LABEL,
   MAX_EPISODES,
+  addCharacterPicture,
+  addStyleSample,
+  seriesAssetIds,
   createEpisode,
   episodeSlots,
   editStage,
@@ -26,13 +29,30 @@ import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
 import { PlanProvider, StatusPill, useAutoApply, usePlan, type PlanCtx } from "./shared";
-import { CharactersStage, IdeaStage, LoglineStage, PlanStage, WorldStage, type SeriesDoc } from "./stages";
+import { CharactersStage, IdeaStage, LoglineStage, PlanStage, StyleStage, WorldStage, type SeriesDoc } from "./stages";
+import { useMissingAssets, usePictureNudge } from "./visual";
 
 export type EpisodeRow = { projectId: string; currentStep: number; approvedThrough: number; updatedAt: string };
 
 const OPS = { parse: parseSeries, reopen: (d: SeriesData, stage: Stage | "settings") => (stage === "settings" ? d : editStage(d, stage, (x) => x)) };
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800];
 type View = Stage | "episodes";
+
+/** A picture the picture model finished goes into the document: a style sample, or a character's picture. */
+function applyPicture(d: SeriesData, job: JobView): SeriesData {
+  const assetId = (job.output as { assetId?: string } | null)?.assetId;
+  if (!assetId) return d;
+  const input = (job.input ?? {}) as { characterId?: string; sheet?: boolean };
+  if (job.kind === "hf_sx_style") return addStyleSample(d, assetId);
+  if (job.kind === "hf_sx_char" && input.characterId) return addCharacterPicture(d, input.characterId, assetId, Boolean(input.sheet));
+  return d;
+}
+
+/** Fetches the pictures the document points at that the page does not hold yet (inside the provider). */
+function AssetLoader({ ids }: { ids: string[] }) {
+  useMissingAssets(ids);
+  return null;
+}
 
 export function SeriesEditor(props: {
   projectId: string;
@@ -43,6 +63,7 @@ export function SeriesEditor(props: {
   recovered: boolean;
   initialVersion: number;
   initialJobs: JobView[];
+  initialAssets?: AssetView[];
   members: [string, string][];
   /** the episode documents that exist, by project id */
   episodeRows: EpisodeRow[];
@@ -63,18 +84,23 @@ export function SeriesEditor(props: {
     },
     [doc, jobs],
   );
-  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply: applySeriesJob });
+  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply: applySeriesJob, pictures: applyPicture });
+  usePictureNudge(props.projectId, jobs);
+  const [assets, setAssets] = useState(() => new Map((props.initialAssets ?? []).map((a) => [a.id, a])));
+  const addAsset = useCallback((a: AssetView) => setAssets((m) => (m.has(a.id) ? m : new Map(m).set(a.id, a))), []);
+  const assetIds = useMemo(() => seriesAssetIds(doc.data), [doc.data]);
 
   const go = (v: View) => {
     setView(v);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask]);
+  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask, assets, addAsset, flush: doc.flush }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask, assets, addAsset, doc.flush]);
   const d = doc.data;
   const running = jobs.jobs.filter((j) => j.status === "queued" || j.status === "running").length;
 
   return (
     <PlanProvider value={ctx}>
+      <AssetLoader ids={assetIds} />
       <DocHeader
         back={{ href: "/projects", label: "← 작품 목록" }}
         title={d.title || "이름 없는 작품"}
@@ -117,7 +143,7 @@ export function SeriesEditor(props: {
             </button>
           </div>
           <p className="text-[13px] text-muted">
-            다음 업데이트: 스타일 · 캐릭터 그림 · 애셋 · 스토리보드 · 영상 · 편집
+            다음 업데이트: 애셋(장소·소품) · 스토리보드 · 영상 · 편집
           </p>
         </nav>
         <div className="min-w-0 space-y-4">
@@ -130,6 +156,7 @@ export function SeriesEditor(props: {
           {view === "logline" && <LoglineStage doc={doc} go={go} />}
           {view === "world" && <WorldStage doc={doc} go={go} />}
           {view === "plan" && <PlanStage doc={doc} go={go} />}
+          {view === "style" && <StyleStage doc={doc} go={go} />}
           {view === "characters" && <CharactersStage doc={doc} go={go} />}
           {view === "episodes" && <EpisodesPanel doc={doc} rows={props.episodeRows} go={go} />}
         </div>

@@ -86,7 +86,7 @@ async function imageBlock(assetId: string | null | undefined, label: string, max
 }
 
 /** Several images at once, kept in the given order. */
-async function imageBlocks(items: { assetId: string | null | undefined; label: string }[], maxSide?: number): Promise<Content> {
+export async function imageBlocks(items: { assetId: string | null | undefined; label: string }[], maxSide?: number): Promise<Content> {
   return (await Promise.all(items.map((x) => imageBlock(x.assetId, x.label, maxSide)))).flat();
 }
 

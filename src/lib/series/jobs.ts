@@ -16,7 +16,7 @@ import {
   type SeriesData,
 } from "./model";
 
-export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters"] as const;
+export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look"] as const;
 export const EPISODE_JOBS = ["ep_scenes", "ep_script"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
@@ -29,6 +29,9 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   sx_world: "세계관·배경 만들기",
   sx_plan: "시놉시스 만들기",
   sx_characters: "캐릭터 만들기",
+  sx_style: "화풍 제안",
+  sx_world_look: "세계관 참고 그림 읽기",
+  sx_char_look: "캐릭터 참고 그림 읽기",
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
 };
@@ -41,6 +44,8 @@ export const PlanInput = z.object({
   count: z.number().int().min(1).max(6).optional(),
   /** ep_script: the scenes to write (ids), in order */
   sceneIds: z.array(z.string().max(64)).max(40).optional(),
+  /** sx_char_look: whose reference pictures to read */
+  characterId: z.string().max(64).optional(),
 });
 export type PlanInputT = z.infer<typeof PlanInput>;
 
@@ -94,6 +99,17 @@ export const PLAN_OUT = {
   sx_world: z.object({ world: WorldOut }),
   sx_plan: z.object({ synopsis: z.string().describe("작품 전체의 시놉시스 (기승전결, 6~12문장)") }),
   sx_characters: z.object({ characters: z.array(CharacterOut) }),
+  sx_style: z.object({
+    description: z.string().describe("화풍 설명(한국어, 3~6문장): 선, 색, 명암, 질감, 인물의 등신과 얼굴 그리는 법, 배경 그리는 법. 팀이 읽고 고칩니다"),
+    prompt: z
+      .string()
+      .describe("그림 모델에 그대로 보낼 스타일 프롬프트(영어, 40~90단어): medium, line quality, color palette, shading, texture, character proportions, background treatment. 작품 내용·인물·장소는 쓰지 않고 그리는 방식만. 특정 작가·스튜디오·작품 이름은 쓰지 않음"),
+  }),
+  sx_world_look: z.object({ look: z.string().describe("그림에 들어갈 모습(한국어): 의상·머리, 건축·거리, 소품·탈것 — 참고 그림에서 보이는 색·재질·모양을 구체적으로") }),
+  sx_char_look: z.object({
+    appearance: z.string().describe("외형(한국어): 체형·등신, 얼굴형, 눈, 머리 모양과 색, 피부색, 눈에 띄는 특징 — 참고 그림에 보이는 대로"),
+    costume: z.string().describe("기본 의상과 늘 지니는 것(한국어): 옷의 종류·색·무늬, 신발, 장신구 — 참고 그림에 보이는 대로"),
+  }),
   ep_scenes: z.object({
     scenes: z.array(
       z.object({
@@ -156,7 +172,7 @@ const character = (o: z.infer<typeof CharacterOut>) =>
  * there; a stage that is one thing (world, plan, characters) is replaced — the editor asks before sending such a
  * request when the stage already has content, and the earlier content stays in the version history.
  */
-export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown): SeriesData {
+export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, input: PlanInputT = {}): SeriesData {
   switch (kind) {
     case "sx_ideas": {
       const o = PLAN_OUT.sx_ideas.parse(output);
@@ -189,6 +205,23 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown): S
     case "sx_characters": {
       const o = PLAN_OUT.sx_characters.parse(output);
       return editStage(d, "characters", (x) => ({ ...x, characters: o.characters.slice(0, 40).map(character) }));
+    }
+    case "sx_style": {
+      const o = PLAN_OUT.sx_style.parse(output);
+      return editStage(d, "style", (x) => ({ ...x, style: { ...x.style, description: clip(o.description, 1200), prompt: clip(o.prompt, 1200) } }));
+    }
+    case "sx_world_look": {
+      const o = PLAN_OUT.sx_world_look.parse(output);
+      return editStage(d, "world", (x) => ({ ...x, world: { ...x.world, look: clip(o.look, 1200) } }));
+    }
+    case "sx_char_look": {
+      const o = PLAN_OUT.sx_char_look.parse(output);
+      // the character may have been deleted while the AI was reading
+      if (!d.characters.some((c) => c.id === input.characterId)) return d;
+      return editStage(d, "characters", (x) => ({
+        ...x,
+        characters: x.characters.map((c) => (c.id === input.characterId ? { ...c, appearance: clip(o.appearance, 800), costume: clip(o.costume, 600) } : c)),
+      }));
     }
     default:
       return d;

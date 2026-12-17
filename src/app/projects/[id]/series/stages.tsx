@@ -3,12 +3,17 @@ import { useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import {
   FORMATS,
+  FORMAT_ASPECT,
+  MAX_CHARACTER_REFS,
+  MAX_STYLE_REFS,
+  MAX_WORLD_REFS,
   FORMAT_HELP,
   FORMAT_LABEL,
   ROLES,
   ROLE_LABEL,
   STAGES,
   STAGE_LABEL,
+  CharacterSchema,
   adoptedIdea,
   adoptedLogline,
   approveStage,
@@ -21,7 +26,9 @@ import {
   type Stage,
 } from "@/lib/series/model";
 import type { Doc } from "../use-project-doc";
+import { IMAGE_MODELS } from "@/lib/higgsfield/models";
 import { AiButton, LineList, StageShell, TextField, usePlan } from "./shared";
+import { GenBox, RefImages, Thumb, seriesModel } from "./visual";
 
 /** "settings": the episode count and length — changed at any time, re-opening no stage */
 export type SeriesDoc = Doc<SeriesData, Stage | "settings">;
@@ -325,6 +332,24 @@ export function WorldStage({ doc, go }: P) {
         </div>
         <TextField label="사회·생활, 기술 수준" rows={3} value={w.life} onChange={(v) => set({ life: v })} />
         <TextField label="모습 (의상·건축·거리·소품)" rows={3} value={w.look} onChange={(v) => set({ look: v })} help="그림에 그대로 들어갑니다. 색·재질·모양까지 구체적으로." />
+        <div className="rounded-lg border border-line p-3 space-y-3 bg-[#fafbf7]">
+          <RefImages
+            label="참고 그림 (의상·건축·거리·소품)"
+            wide
+            ids={w.refAssetIds}
+            max={MAX_WORLD_REFS}
+            onChange={(v) => set({ refAssetIds: v })}
+            help="이 세계를 보여 주는 그림이나 사진을 올리세요. AI가 읽어 위 ‘모습’ 글을 그림에 맞춰 쓰고, 스타일 샘플을 그릴 때도 참고 그림으로 함께 보냅니다."
+          />
+          <AiButton
+            kind="sx_world_look"
+            small
+            label="참고 그림을 읽어 ‘모습’ 채우기"
+            disabled={!w.refAssetIds.length}
+            reason="참고 그림을 먼저 올리세요."
+            confirm={w.look.trim() ? "‘모습’ 글을 참고 그림에 맞춰 다시 씁니다. 지금 글은 버전 기록에 남습니다. 계속할까요?" : undefined}
+          />
+        </div>
         <TextField label="톤·분위기" rows={2} value={w.tone} onChange={(v) => set({ tone: v })} />
         <LineList label="이 세계의 규칙" items={w.rules} max={12} onChange={(v) => set({ rules: v })} placeholder="예: 몰리는 양말 모양일 때만 말을 한다" />
         <LineList label="나오면 안 되는 것" items={w.taboos} max={16} onChange={(v) => set({ taboos: v })} placeholder="예: 휴대폰 통화 · 욕설" help="시대착오, 시청 연령에 맞지 않는 것. 대본과 그림·영상에서 피합니다." />
@@ -355,7 +380,196 @@ export function PlanStage({ doc, go }: P) {
   );
 }
 
-// ───────────────────────── 5. 캐릭터 ─────────────────────────
+// ───────────────────────── 5. 스타일 ─────────────────────────
+
+export function StyleStage({ doc, go }: P) {
+  const { canEdit } = usePlan();
+  const d = doc.data;
+  const st = d.style;
+  const set = (p: Partial<SeriesData["style"]>) => doc.edit("style", (x) => ({ ...x, style: { ...x.style, ...p } }));
+  /** candidates and the model are not a decision of the stage: its approval stays */
+  const keep = (p: Partial<SeriesData["style"]>) => doc.edit("settings", (x) => ({ ...x, style: { ...x.style, ...p } }));
+  const filled = Boolean(st.description.trim() || st.prompt.trim());
+  const wide = FORMAT_ASPECT[d.format] === "16:9";
+  const model = seriesModel(st.model);
+  return (
+    <StageShell
+      {...shell(doc, "style", go)}
+      help="작품 전체를 하나의 화풍으로 묶습니다. 여기서 정한 화풍과 채택한 샘플 그림이 캐릭터 그림부터 장소·소품, 스토리보드, 영상까지 모든 그림에 기준으로 함께 보내집니다."
+    >
+      <div className="card p-4 space-y-4">
+        <RefImages
+          label="화풍 참고 그림"
+          wide={wide}
+          ids={st.refAssetIds}
+          max={MAX_STYLE_REFS}
+          onChange={(v) => set({ refAssetIds: v })}
+          help="닮고 싶은 그림체의 그림을 올리세요. 그리는 방식(선·색·명암·등신)만 가져오고, 그림 속 인물이나 장소는 가져오지 않습니다. 이미 완성한 작품의 그림이면 ‘샘플로 채택’해 그대로 기준으로 쓸 수 있습니다."
+          actions={(id) =>
+            canEdit && st.sampleAssetId !== id ? (
+              <button type="button" className="btn btn-sm" onClick={() => set({ sampleAssetId: id })}>
+                샘플로 채택
+              </button>
+            ) : null
+          }
+        />
+        <AiButton
+          kind="sx_style"
+          label={st.refAssetIds.length ? (filled ? "참고 그림으로 화풍 다시 정리" : "참고 그림을 읽어 화풍 정리") : filled ? "화풍 다시 제안 받기" : "화풍 제안 받기"}
+          withNote
+          confirm={filled ? "화풍 설명과 스타일 프롬프트를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
+        />
+        <TextField label="화풍 설명" rows={4} max={1200} value={st.description} onChange={(v) => set({ description: v })} placeholder="예: 굵고 둥근 외곽선, 파스텔 톤의 평면 채색에 옅은 그림자 한 단계. 인물은 3등신, 눈은 큰 점. 배경은 수채화 질감으로 단순하게." />
+        <TextField
+          label="스타일 프롬프트 (영어 — 그림 모델에 그대로 보냄)"
+          rows={4}
+          max={1200}
+          value={st.prompt}
+          onChange={(v) => set({ prompt: v })}
+          help="그리는 방식만 씁니다(재료, 선, 색, 명암, 질감, 등신, 배경 처리). 작품 내용이나 특정 작가·작품 이름은 쓰지 않습니다."
+        />
+      </div>
+      <div className="card p-4 space-y-4">
+        <div className="flex flex-wrap items-end gap-4">
+          <div>
+            <label className="field-label" htmlFor="sx-model">그림 모델</label>
+            <select id="sx-model" className="select w-auto" value={model} disabled={!canEdit} onChange={(e) => keep({ model: e.target.value })}>
+              {Object.entries(IMAGE_MODELS).map(([k, m]) => (
+                <option key={k} value={k}>{m.label}</option>
+              ))}
+            </select>
+          </div>
+          <p className="field-help flex-1 min-w-[220px]">이 작품의 그림은 모두 이 모델로 그립니다(스타일 샘플, 캐릭터). 모델을 섞으면 그림체가 흔들립니다. 크레딧은 팀의 Higgsfield 계정에서 쓰이며, 생성 전에 얼마가 드는지 먼저 보여 줍니다.</p>
+        </div>
+        <GenBox label={st.candidates.length ? "스타일 샘플 더 그리기" : "스타일 샘플 그리기"} primary counts spec={{ target: "sx_style", model }} match={(j) => j.kind === "hf_sx_style"} disabled={!filled} reason="먼저 화풍 설명이나 스타일 프롬프트를 채우세요." />
+        {st.sampleAssetId && !st.candidates.includes(st.sampleAssetId) && (
+          <div className="max-w-sm">
+            <div className="field-label">채택한 스타일 샘플</div>
+            <Thumb id={st.sampleAssetId} alt="채택한 스타일 샘플" badge="채택됨" wide={wide}>
+              {canEdit && <button type="button" className="btn btn-sm btn-ghost" onClick={() => set({ sampleAssetId: "" })}>채택 취소</button>}
+            </Thumb>
+          </div>
+        )}
+        {st.candidates.length > 0 && (
+          <div>
+            <div className="field-label">스타일 샘플 후보</div>
+            <ul className={`grid gap-3 ${wide ? "sm:grid-cols-2 xl:grid-cols-3" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4"}`}>
+              {st.candidates.map((id, i) => (
+                <li key={id}>
+                  <Thumb id={id} alt={`스타일 샘플 후보 ${i + 1}`} badge={st.sampleAssetId === id ? "채택됨" : undefined} wide={wide}>
+                    {canEdit && st.sampleAssetId !== id && <button type="button" className="btn btn-sm btn-primary" onClick={() => set({ sampleAssetId: id })}>이 샘플 채택</button>}
+                    {canEdit && st.sampleAssetId !== id && <button type="button" className="btn btn-sm btn-ghost" onClick={() => keep({ candidates: st.candidates.filter((x) => x !== id) })}>후보에서 빼기</button>}
+                  </Thumb>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!st.sampleAssetId && <p className="field-help">샘플을 채택하지 않아도 승인할 수 있지만, 채택한 샘플이 있어야 캐릭터와 이후의 그림이 같은 그림체로 나옵니다.</p>}
+      </div>
+    </StageShell>
+  );
+}
+
+// ───────────────────────── 6. 캐릭터 ─────────────────────────
+
+/** One character's pictures: 참고 그림, 기준 그림 and 시트, and the generated candidates. */
+function CharacterPictures({ doc, c }: { doc: SeriesDoc; c: Character }) {
+  const { canEdit } = usePlan();
+  const model = seriesModel(doc.data.style.model);
+  const patch = (p: Partial<Character>) => doc.edit("characters", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }));
+  const keep = (p: Partial<Character>) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }));
+  const mine = (j: { input: unknown }) => (j.input as { characterId?: string } | null)?.characterId === c.id;
+  const name = c.name.trim() || "이 인물";
+  const asBase = (id: string) =>
+    canEdit && c.imageAssetId !== id ? (
+      <button type="button" className="btn btn-sm" onClick={() => patch({ imageAssetId: id })}>
+        기준 그림으로
+      </button>
+    ) : null;
+  const styleReady = Boolean(doc.data.style.prompt.trim() || doc.data.style.description.trim() || doc.data.style.sampleAssetId);
+  return (
+    <div className="rounded-lg border border-line p-3 space-y-3 bg-[#fafbf7]">
+      <div className="eyebrow">그림</div>
+      {(c.imageAssetId || c.sheetAssetId) && (
+        <div className="grid gap-3 grid-cols-[minmax(110px,180px)_minmax(0,1fr)] items-start">
+          <div>
+            <div className="field-label">기준 그림</div>
+            {c.imageAssetId ? (
+              <Thumb id={c.imageAssetId} alt={`${name}의 기준 그림`} badge="기준">
+                {canEdit && <button type="button" className="btn btn-sm btn-ghost" onClick={() => patch({ imageAssetId: "" })}>내리기</button>}
+              </Thumb>
+            ) : (
+              <p className="field-help">아직 없습니다.</p>
+            )}
+          </div>
+          <div>
+            <div className="field-label">캐릭터 시트</div>
+            {c.sheetAssetId ? (
+              <Thumb id={c.sheetAssetId} alt={`${name}의 캐릭터 시트`} badge="시트" wide>
+                {canEdit && <button type="button" className="btn btn-sm btn-ghost" onClick={() => patch({ sheetAssetId: "" })}>내리기</button>}
+              </Thumb>
+            ) : (
+              <p className="field-help">기준 그림에서 앞·옆·뒤 모습과 표정을 한 장에 그립니다. 스토리보드와 영상에서 인물을 같게 유지하는 데 씁니다.</p>
+            )}
+          </div>
+        </div>
+      )}
+      <RefImages
+        label="참고 그림"
+        ids={c.refAssetIds}
+        max={MAX_CHARACTER_REFS}
+        onChange={(v) => patch({ refAssetIds: v })}
+        actions={asBase}
+        help="가진 그림(스케치, 설정화, 사진)을 올리세요. AI가 읽어 외형·의상 글을 그림에 맞추고, 그림을 그릴 때 참고 그림으로 보냅니다. 이미 완성된 그림이면 ‘기준 그림으로’를 눌러 생성 없이 그대로 씁니다."
+      />
+      <div className="flex flex-wrap items-start gap-3">
+        <AiButton
+          kind="sx_char_look"
+          small
+          label="참고 그림을 읽어 외형·의상 채우기"
+          input={{ characterId: c.id }}
+          match={mine}
+          disabled={!c.refAssetIds.length && !c.imageAssetId}
+          reason="참고 그림을 먼저 올리세요."
+          confirm={c.appearance.trim() || c.costume.trim() ? `${name}의 외형·의상 글을 그림에 맞춰 다시 씁니다. 지금 글은 버전 기록에 남습니다. 계속할까요?` : undefined}
+        />
+        <GenBox
+          label={c.imageAssetId ? "기준 그림 후보 더 그리기" : "기준 그림 그리기"}
+          primary={!c.imageAssetId}
+          counts
+          spec={{ target: "sx_character", model, characterId: c.id }}
+          match={(j) => mine(j) && !(j.input as { sheet?: boolean } | null)?.sheet}
+          disabled={!styleReady || (!c.appearance.trim() && !c.refAssetIds.length)}
+          reason={!styleReady ? "먼저 스타일 단계에서 화풍을 정하세요." : "외형을 적거나 참고 그림을 올리세요."}
+        />
+        <GenBox
+          label={c.sheetAssetId ? "캐릭터 시트 다시 그리기" : "캐릭터 시트 그리기"}
+          spec={{ target: "sx_character", model, characterId: c.id, sheet: true }}
+          match={(j) => mine(j) && Boolean((j.input as { sheet?: boolean } | null)?.sheet)}
+          disabled={!c.imageAssetId}
+          reason="기준 그림을 먼저 정하세요."
+        />
+      </div>
+      {c.images.length > 0 && (
+        <div>
+          <div className="field-label">생성한 그림</div>
+          <ul className="grid gap-2 grid-cols-3 sm:grid-cols-4">
+            {c.images.map((id, i) => (
+              <li key={id}>
+                <Thumb id={id} alt={`${name} 생성 그림 ${i + 1}`} badge={c.imageAssetId === id ? "기준" : c.sheetAssetId === id ? "시트" : undefined}>
+                  {asBase(id)}
+                  {canEdit && c.sheetAssetId !== id && c.imageAssetId !== id && <button type="button" className="btn btn-sm" onClick={() => patch({ sheetAssetId: id })}>시트로</button>}
+                  {canEdit && c.imageAssetId !== id && c.sheetAssetId !== id && <button type="button" className="btn btn-sm btn-ghost" onClick={() => keep({ images: c.images.filter((x) => x !== id) })}>빼기</button>}
+                </Thumb>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function CharactersStage({ doc, go }: P) {
   const { canEdit } = usePlan();
@@ -364,7 +578,7 @@ export function CharactersStage({ doc, go }: P) {
   const patch = (id: string, p: Partial<Character>) => set((x) => ({ ...x, characters: x.characters.map((c) => (c.id === id ? { ...c, ...p } : c)) }));
   const filled = d.characters.length > 0;
   return (
-    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. (참고 그림 올리기와 인물 그림·목소리 생성은 다음 업데이트의 비주얼 단계에서 합니다.)">
+    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. 인물마다 참고 그림을 올리고, 스타일 단계의 화풍으로 기준 그림과 캐릭터 시트를 그립니다.">
       <div className="flex flex-wrap items-start gap-3">
         <AiButton
           kind="sx_characters"
@@ -408,13 +622,14 @@ export function CharactersStage({ doc, go }: P) {
             <TextField label="외형" rows={3} value={c.appearance} onChange={(v) => patch(c.id, { appearance: v })} help="체형·얼굴·머리·색 — 그림의 기준" />
             <TextField label="기본 의상" rows={2} value={c.costume} onChange={(v) => patch(c.id, { costume: v })} />
             <TextField label="목소리·말투" rows={2} value={c.voice} onChange={(v) => patch(c.id, { voice: v })} />
+            <CharacterPictures doc={doc} c={c} />
           </li>
         ))}
       </ul>
       {canEdit && d.characters.length < 40 && (
         <button
           className="btn"
-          onClick={() => set((x) => ({ ...x, characters: [...x.characters, { id: newId(), name: "", role: "support", intro: "", personality: "", want: "", appearance: "", costume: "", voice: "" }] }))}
+          onClick={() => set((x) => ({ ...x, characters: [...x.characters, CharacterSchema.parse({ id: newId() })] }))}
         >
           + 인물 더하기
         </button>

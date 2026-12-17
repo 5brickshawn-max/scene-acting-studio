@@ -47,7 +47,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       ? await sb.from("projects").select("id, current_step, approved_through, updated_at").in("id", ids)
       : { data: [] as { id: string; current_step: number; approved_through: number; updated_at: string }[] };
     const episodeRows: EpisodeRow[] = (eps ?? []).map((e) => ({ projectId: e.id, currentStep: e.current_step, approvedThrough: e.approved_through, updatedAt: e.updated_at }));
-    return <SeriesEditor {...common} initialData={read.data} recovered={read.recovered} episodeRows={episodeRows} />;
+    // pictures the series points at (anything not uploaded under this project is fetched by the editor)
+    return <SeriesEditor {...common} initialData={read.data} recovered={read.recovered} episodeRows={episodeRows} initialAssets={assets} />;
   }
   if (kind === "episode") {
     const read = readEpisode(ver?.data);

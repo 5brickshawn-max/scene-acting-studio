@@ -14,11 +14,13 @@ import sharp from "sharp";
 import { composeSideBySide, padToAspect, type VideoAspect } from "./pad";
 import { comboParts } from "@/lib/combo";
 import { createHash } from "node:crypto";
+import { docKind, readSeries } from "@/lib/series/model";
+import { isSeriesSpec, seriesPlan, type SeriesSpec } from "./series-plan";
 import { IMAGE_MODELS, VIDEO_MODELS, isImageModel, isVideoModel, videoDuration } from "./models";
 
 const TERMINAL_FAIL = new Set(["failed", "nsfw", "canceled", "cancelled", "ip_detected", "error"]);
 
-export type GenSpec =
+type SceneSpec =
   /** fixes: per panel, the AI picture review's notes to correct in the redraw */
   | { target: "expressions"; model: string; expressionIds?: string[]; fixes?: Record<string, string> }
   /** 러프 콘티: rough line sketches of storyboard panels (all, or the listed ones) */
@@ -30,10 +32,12 @@ export type GenSpec =
   /** a start or end frame for the video (시작·끝 프레임), drawn at the video's aspect ratio */
   | { target: "frame"; model: string; expressionId: string; shot: Framing; slot: "start" | "end" };
 
+export type GenSpec = SceneSpec | SeriesSpec;
+
 type Media = { assetId: string; role: string };
 type Item = { params: Record<string, unknown>; medias: Media[]; label: string; meta: Record<string, unknown> };
-type Plan = {
-  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch";
+export type Plan = {
+  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char";
   step: number;
   tool: "generate_image_batch" | "generate_video_batch";
   single: "generate_image" | "generate_video";
@@ -51,12 +55,24 @@ async function latestData(projectId: string) {
     .eq("project_id", projectId)
     .eq("version", p!.current_version)
     .single();
-  const read = readProjectData(v?.data);
-  if (read.recovered) throw new Error("저장된 내용을 읽지 못했습니다. ‘기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
-  return { workspaceId: p!.workspace_id as string, version: p!.current_version as number, data: read.data };
+  return { workspaceId: p!.workspace_id as string, version: p!.current_version as number, raw: v?.data as unknown };
 }
 
-async function plan(projectId: string, spec: GenSpec, data: ProjectData): Promise<Plan> {
+/** The latest saved document and what this request sends for it (a scene-tool project, or a series). */
+async function latestPlan(projectId: string, spec: GenSpec) {
+  const { workspaceId, version, raw } = await latestData(projectId);
+  const unreadable = "저장된 내용을 읽지 못했습니다. ‘기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.";
+  if (isSeriesSpec(spec)) {
+    const read = readSeries(raw);
+    if (docKind(raw) !== "series" || read.recovered) throw new Error(unreadable);
+    return { workspaceId, version, p: seriesPlan(spec, read.data) };
+  }
+  const read = readProjectData(raw);
+  if (docKind(raw) !== "scene" || read.recovered) throw new Error(unreadable);
+  return { workspaceId, version, p: await plan(projectId, spec, read.data) };
+}
+
+async function plan(projectId: string, spec: SceneSpec, data: ProjectData): Promise<Plan> {
   if (spec.target === "expressions") {
     if (!isImageModel(spec.model)) throw new Error("지원하지 않는 이미지 모델입니다.");
     if (!hasPictureBasis(data)) throw new Error(data.cast.length > 1 ? "1단계에서 장면 기준 그림을 먼저 올리세요." : "1단계에서 기본 그림을 먼저 올리세요.");
@@ -297,8 +313,7 @@ export function indexedJobIds(res: unknown, count: number): (string | undefined)
 
 /** Cost preview. Spends nothing. */
 export async function quote(projectId: string, spec: GenSpec) {
-  const { workspaceId, data } = await latestData(projectId);
-  const p = await plan(projectId, spec, data);
+  const { workspaceId, p } = await latestPlan(projectId, spec);
   const { s, conn } = await openSession(workspaceId);
   const { r, bal } = await withWorkspace(s, conn, async () => ({
     r: await s.call<{ cost?: { credits?: number } }>(p.single, { params: { ...p.items[0].params, use_unlim: false, get_cost: true } }),
@@ -318,8 +333,7 @@ export async function quote(projectId: string, spec: GenSpec) {
 
 /** Creates one job row per item, submits them as one batch. Returns the row ids. */
 export async function start(projectId: string, userId: string, spec: GenSpec) {
-  const { workspaceId, version, data } = await latestData(projectId);
-  const p = await plan(projectId, spec, data);
+  const { workspaceId, version, p } = await latestPlan(projectId, spec);
   const conn = await getConnection(workspaceId);
   if (!conn?.access_token) throw new Error("Higgsfield 계정이 연결되지 않았습니다. 관리자가 ‘팀·사용량’에서 연결해 주세요.");
   const sb = supabaseAdmin();

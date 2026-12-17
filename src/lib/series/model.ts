@@ -33,6 +33,13 @@ export function newId() {
 
 const s = (max = 4000) => z.string().max(max).default("");
 
+/** 비주얼 (2026-12-17): how many pictures each place holds. Candidates are the generated pictures to pick from. */
+export const MAX_WORLD_REFS = 12;
+export const MAX_STYLE_REFS = 6;
+export const MAX_CHARACTER_REFS = 6;
+export const MAX_CANDIDATES = 16;
+const ids = (max: number) => z.array(z.string().max(64)).max(max).default([]);
+
 // ───────────────────────── Series (planning) ─────────────────────────
 
 export const IdeaSchema = z.object({
@@ -70,6 +77,8 @@ export const WorldSchema = z.object({
   /** 나오면 안 되는 것 (시대착오, 연령 기준) */
   taboos: z.array(z.string().max(120)).max(16).default([]),
   tone: s(600),
+  /** 참고 그림 (의상·건축·거리·소품): read by the AI into `look`, and shown to the picture models with the style */
+  refAssetIds: z.array(z.string().max(64)).max(MAX_WORLD_REFS).default([]),
 });
 export type World = z.infer<typeof WorldSchema>;
 
@@ -90,6 +99,14 @@ export const CharacterSchema = z.object({
   costume: s(600),
   /** 목소리와 말투 */
   voice: s(600),
+  /** 참고 그림: the team's own drawings or photos of this character */
+  refAssetIds: ids(MAX_CHARACTER_REFS),
+  /** 기준 그림: the one picture every later picture and video of this character is drawn from */
+  imageAssetId: s(64),
+  /** 캐릭터 시트: turnaround and expressions on one sheet, drawn from the 기준 그림 */
+  sheetAssetId: s(64),
+  /** generated pictures to pick from (newest first) */
+  images: ids(MAX_CANDIDATES),
 });
 export type Character = z.infer<typeof CharacterSchema>;
 
@@ -104,13 +121,30 @@ export const EpisodePlanSchema = z.object({
 });
 export type EpisodePlan = z.infer<typeof EpisodePlanSchema>;
 
-export const STAGES = ["idea", "logline", "world", "plan", "characters"] as const;
+/** 화풍: one style for the whole series — every picture and video is drawn in it. */
+export const StyleSchema = z.object({
+  /** 한국어 설명: what the team reads and edits */
+  description: s(1200),
+  /** the English prompt the picture models get */
+  prompt: s(1200),
+  /** 화풍 참고 그림: only the drawing style is taken from these, not what they show */
+  refAssetIds: ids(MAX_STYLE_REFS),
+  /** 스타일 샘플: the adopted sample picture — sent with every later picture as the style to match */
+  sampleAssetId: s(64),
+  candidates: ids(MAX_CANDIDATES),
+  /** the picture model the series is drawn with (one model keeps the look together) */
+  model: s(64),
+});
+export type Style = z.infer<typeof StyleSchema>;
+
+export const STAGES = ["idea", "logline", "world", "plan", "style", "characters"] as const;
 export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = {
   idea: "아이디어",
   logline: "로그라인",
   world: "세계관·배경",
   plan: "시놉시스",
+  style: "스타일",
   characters: "캐릭터",
 };
 
@@ -137,6 +171,7 @@ export const SeriesSchema = z.object({
   loglineId: s(64),
   world: WorldSchema.default(() => WorldSchema.parse({})),
   synopsis: s(6000),
+  style: StyleSchema.default(() => StyleSchema.parse({})),
   episodes: z.array(EpisodePlanSchema).max(MAX_EPISODES).default([]),
   characters: z.array(CharacterSchema).max(40).default([]),
   /** per stage: the fingerprint of everything before it at the moment it was approved ("" = not approved) */
@@ -177,8 +212,12 @@ function stageContent(d: SeriesData, stage: Stage): unknown {
       return d.world;
     case "plan":
       return d.synopsis;
+    case "style":
+      // what is decided: the style itself and the adopted sample — not the candidates or the model picked to draw them
+      return [d.style.description, d.style.prompt, d.style.refAssetIds, d.style.sampleAssetId];
     case "characters":
-      return d.characters;
+      // the candidates to pick from are not a decision
+      return d.characters.map((c) => ({ ...c, images: [] }));
   }
 }
 
@@ -205,6 +244,8 @@ export function stageFilled(d: SeriesData, stage: Stage): boolean {
       return Boolean(d.world.summary.trim() || d.world.era.trim() || d.world.place.trim());
     case "plan":
       return Boolean(d.synopsis.trim());
+    case "style":
+      return Boolean(d.style.description.trim() || d.style.prompt.trim());
     case "characters":
       return d.characters.some((c) => c.name.trim());
   }
@@ -217,6 +258,8 @@ function stageStarted(d: SeriesData, stage: Stage): boolean {
       return d.ideas.length > 0;
     case "logline":
       return d.loglines.length > 0;
+    case "style":
+      return d.style.refAssetIds.length > 0 || d.style.candidates.length > 0;
     default:
       return false;
   }
@@ -247,6 +290,10 @@ export function stageIssues(d: SeriesData, stage: Stage): string[] {
       break;
     case "plan":
       if (!d.synopsis.trim()) out.push("시놉시스를 적으세요.");
+      break;
+    case "style":
+      if (!d.style.description.trim()) out.push("화풍 설명을 적으세요.");
+      if (!d.style.prompt.trim()) out.push("그림 모델에 보낼 스타일 프롬프트(영어)를 적거나 ‘화풍 제안 받기’로 채우세요.");
       break;
     case "characters": {
       const named = d.characters.filter((c) => c.name.trim());
@@ -448,4 +495,38 @@ export function editEpStage(d: EpisodeData, stage: EpStage, fn: (d: EpisodeData)
 export function docKind(raw: unknown): "series" | "episode" | "source" | "scene" {
   const k = (raw as { schema?: unknown } | null)?.schema;
   return k === "series" || k === "episode" || k === "source" ? k : "scene";
+}
+
+// ───────────────────────── 비주얼: pictures arriving from the picture model ─────────────────────────
+
+const front = (list: string[], id: string, max: number) => [id, ...list.filter((x) => x !== id)].slice(0, max);
+
+/** A style sample was drawn: it joins the candidates, and is adopted when no sample is adopted yet. */
+export function addStyleSample(d: SeriesData, assetId: string): SeriesData {
+  const candidates = front(d.style.candidates, assetId, MAX_CANDIDATES);
+  if (d.style.sampleAssetId) return { ...d, style: { ...d.style, candidates } };
+  return editStage(d, "style", (x) => ({ ...x, style: { ...x.style, candidates, sampleAssetId: assetId } }));
+}
+
+/**
+ * A character picture was drawn (`sheet`: a turnaround sheet). It joins that character's candidates, and fills the
+ * 기준 그림 (or the sheet) when that is still empty. A character deleted meanwhile: nothing changes.
+ */
+export function addCharacterPicture(d: SeriesData, characterId: string, assetId: string, sheet: boolean): SeriesData {
+  const c = d.characters.find((x) => x.id === characterId);
+  if (!c) return d;
+  const images = front(c.images, assetId, MAX_CANDIDATES);
+  const adopt = sheet ? !c.sheetAssetId : !c.imageAssetId;
+  const put = (x: SeriesData, p: Partial<Character>) => ({ ...x, characters: x.characters.map((k) => (k.id === characterId ? { ...k, ...p } : k)) });
+  if (!adopt) return put(d, { images });
+  return editStage(d, "characters", (x) => put(x, { images, ...(sheet ? { sheetAssetId: assetId } : { imageAssetId: assetId }) }));
+}
+
+/** Every picture a series points at (to load them with the document). */
+export function seriesAssetIds(d: SeriesData): string[] {
+  return [
+    ...new Set(
+      [...d.world.refAssetIds, ...d.style.refAssetIds, d.style.sampleAssetId, ...d.style.candidates, ...d.characters.flatMap((c) => [...c.refAssetIds, c.imageAssetId, c.sheetAssetId, ...c.images])].filter(Boolean),
+    ),
+  ];
 }

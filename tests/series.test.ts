@@ -17,6 +17,9 @@ import {
   newId,
   parseSeries,
   readSeries,
+  addCharacterPicture,
+  addStyleSample,
+  seriesAssetIds,
   seriesBasis,
   stageIssues,
   stageStatus,
@@ -25,6 +28,7 @@ import {
 import { applyEpisodeJob, applySeriesJob, nextScriptBatch, PLAN_OUT } from "@/lib/series/jobs";
 import { docxText, fileText } from "@/lib/series/import-text";
 import { seriesContext } from "@/lib/series/run";
+import { characterPrompt, seriesPlan, styleSamplePrompt } from "@/lib/higgsfield/series-plan";
 import { createProjectData } from "@/lib/domain/project";
 
 /** 시리즈 애니메이션 제작 (2026-12-17): idea → logline → world → plan → characters, then every episode's scenes and script. */
@@ -36,6 +40,7 @@ function planned(): SeriesData {
   d = editStage(d, "logline", (x) => ({ ...x, loglineId: x.loglines[0].id }));
   d = applySeriesJob(d, "sx_world", { world: { summary: "유리 공예의 섬", era: "현대", place: "무라노 섬", language: "한국어", life: "", look: "파스텔 집", rules: ["몰리는 양말이다"], taboos: ["욕설"], tone: "포근함" } });
   d = applySeriesJob(d, "sx_plan", { synopsis: "캠핑을 간 가족이 숲에서 소동을 겪는다." });
+  d = applySeriesJob(d, "sx_style", { description: "굵은 외곽선과 파스텔 평면 채색", prompt: "2D cel animation, bold rounded outlines, flat pastel colours" });
   d = applySeriesJob(d, "sx_characters", { characters: [{ name: "하나", role: "lead", intro: "여섯 살", personality: "씩씩함", want: "모험", appearance: "단발머리", costume: "노란 우비", voice: "또랑또랑" }, { name: "아빠", role: "support", intro: "유리 공예가", personality: "겁이 많음", want: "딸의 영웅", appearance: "마른 체형", costume: "체크 셔츠", voice: "다정함" }] });
   return d;
 }
@@ -46,7 +51,7 @@ describe("시리즈 기획", () => {
     const d = createSeries("새 작품", "shorts");
     expect(d.episodeCount).toBe(10);
     expect(d.episodeSeconds).toBe(90);
-    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(["empty", "empty", "empty", "empty", "empty"]);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("empty"));
     expect(d.approvedThrough).toBe(-1);
     expect(stageIssues(d, "idea")).toEqual(["아이디어를 하나 채택하세요."]);
     // what the database reads for the list
@@ -72,24 +77,24 @@ describe("시리즈 기획", () => {
     let d = planned();
     expect(stageIssues(d, "logline").at(-1)).toBe("먼저 앞 단계를 승인하세요: 아이디어.");
     d = approveAll(d);
-    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(5).fill("approved"));
-    expect(d.approvedThrough).toBe(4);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
+    expect(d.approvedThrough).toBe(5);
     // the world changes: its own approval ends, the stages built on it ask for another look, earlier ones stay
     d = editStage(d, "world", (x) => ({ ...x, world: { ...x.world, place: "제주도" } }));
-    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(["approved", "approved", "draft", "recheck", "recheck"]);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(["approved", "approved", "draft", "recheck", "recheck", "recheck"]);
     expect(d.approvedThrough).toBe(1);
-    d = approveStage(approveStage(approveStage(d, "world"), "plan"), "characters");
-    expect(d.approvedThrough).toBe(4);
+    d = approveStage(approveStage(approveStage(approveStage(d, "world"), "plan"), "style"), "characters");
+    expect(d.approvedThrough).toBe(5);
     // a new candidate that is not adopted changes nothing that was decided
     const more = applySeriesJob(d, "sx_loglines", { loglines: [{ text: "다른 문장", protagonist: "", goal: "", obstacle: "", stakes: "" }] });
-    expect(STAGES.map((s) => stageStatus(more, s))).toEqual(Array(5).fill("approved"));
+    expect(STAGES.map((s) => stageStatus(more, s))).toEqual(Array(6).fill("approved"));
   });
 
   it("episodes are only a number: changing the count or the length re-opens nothing, and opened episodes keep their documents", () => {
     let d = approveAll(planned());
     // 분량 is a setting ("settings" edits re-open no stage)
     d = { ...d, episodeCount: 12, episodeSeconds: 600 };
-    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(5).fill("approved"));
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
     expect(stageIssues(d, "plan")).toEqual([]);
     // the third episode is opened: its slot remembers the document
     d = { ...d, episodes: episodeSlots(d, 3).map((e, i) => (i === 2 ? { ...e, projectId: "ep-3" } : e)) };
@@ -97,7 +102,7 @@ describe("시리즈 기획", () => {
     // fewer episodes: the slot stays, and is there again when the count grows
     d = { ...d, episodeCount: 2 };
     expect(episodeSlots(d)[2].projectId).toBe("ep-3");
-    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(5).fill("approved"));
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
     const dup = editStage(d, "characters", (x) => ({ ...x, characters: [...x.characters, { ...x.characters[0], id: newId() }] }));
     expect(stageIssues(dup, "characters").join(" ")).toContain("이름이 겹칩니다: 하나");
   });
@@ -114,7 +119,7 @@ describe("시리즈 기획", () => {
     });
     expect([d.ideaId, d.loglineId]).toEqual([d.ideas[0].id, d.loglines[0].id]);
     expect([d.world.place, d.synopsis, d.characters[0].name, d.genre]).toEqual(["무라노", "시놉시스", "하나", "어드벤처"]);
-    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(["draft", "draft", "draft", "draft", "draft"]);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(["draft", "draft", "draft", "draft", "empty", "draft"]);
   });
 
   it("gives Claude only what is decided so far", () => {
@@ -185,7 +190,96 @@ describe("회차: 씬 구성과 대본", () => {
   });
 
   it("every job has an answer shape", () => {
-    expect(Object.keys(PLAN_OUT).sort()).toEqual(["ep_scenes", "ep_script", "sx_characters", "sx_ideas", "sx_loglines", "sx_plan", "sx_scenario", "sx_world"]);
+    expect(Object.keys(PLAN_OUT).sort()).toEqual(["ep_scenes", "ep_script", "sx_char_look", "sx_characters", "sx_ideas", "sx_loglines", "sx_plan", "sx_scenario", "sx_style", "sx_world", "sx_world_look"]);
+  });
+});
+
+describe("비주얼: 스타일, 참고 그림, 캐릭터 그림", () => {
+  it("style is its own stage before the characters; its sample and candidates are kept apart from what is decided", () => {
+    expect(STAGES).toEqual(["idea", "logline", "world", "plan", "style", "characters"]);
+    const blank = editStage(planned(), "style", (x) => ({ ...x, style: { ...x.style, description: "", prompt: "" } }));
+    expect(stageIssues(blank, "style").slice(0, 2)).toEqual(["화풍 설명을 적으세요.", "그림 모델에 보낼 스타일 프롬프트(영어)를 적거나 ‘화풍 제안 받기’로 채우세요."]);
+    let d = approveAll(planned());
+    // the first sample drawn is adopted (a decision: the style stage opens again, the characters ask for another look)
+    d = addStyleSample(d, "s1");
+    expect([d.style.sampleAssetId, d.style.candidates]).toEqual(["s1", ["s1"]]);
+    expect([stageStatus(d, "style"), stageStatus(d, "characters")]).toEqual(["draft", "recheck"]);
+    d = approveStage(approveStage(d, "style"), "characters");
+    // more candidates, another model: nothing decided changed
+    d = addStyleSample(d, "s2");
+    d = { ...d, style: { ...d.style, model: "seedream_v5_pro" } };
+    expect([d.style.sampleAssetId, d.style.candidates]).toEqual(["s1", ["s2", "s1"]]);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
+  });
+
+  it("reading reference pictures rewrites only the look of the world, or one character's appearance and costume", () => {
+    let d = planned();
+    d = applySeriesJob(d, "sx_world_look", { look: "유리 타일 지붕, 좁은 운하" });
+    expect([d.world.look, d.world.place, d.world.rules]).toEqual(["유리 타일 지붕, 좁은 운하", "무라노 섬", ["몰리는 양말이다"]]);
+    const dad = d.characters[1].id;
+    d = applySeriesJob(d, "sx_char_look", { appearance: "키가 크고 마른 체형, 둥근 안경", costume: "초록 체크 셔츠" }, { characterId: dad });
+    expect(d.characters.map((c) => c.appearance)).toEqual(["단발머리", "키가 크고 마른 체형, 둥근 안경"]);
+    expect(d.characters[1].voice).toBe("다정함");
+    // a character deleted while the AI was reading: nothing changes
+    expect(applySeriesJob(d, "sx_char_look", { appearance: "x", costume: "y" }, { characterId: "gone" })).toBe(d);
+  });
+
+  it("a character's first picture becomes the 기준 그림, later ones are candidates; the sheet is drawn from it", () => {
+    let d = approveAll(planned());
+    const hana = d.characters[0].id;
+    d = addCharacterPicture(d, hana, "p1", false);
+    expect([d.characters[0].imageAssetId, d.characters[0].images, stageStatus(d, "characters")]).toEqual(["p1", ["p1"], "draft"]);
+    d = approveStage(d, "characters");
+    const mark = seriesBasis(d);
+    d = addCharacterPicture(d, hana, "p2", false);
+    expect([d.characters[0].imageAssetId, d.characters[0].images, stageStatus(d, "characters")]).toEqual(["p1", ["p2", "p1"], "approved"]);
+    // candidates are not part of what the episodes are built on
+    expect(seriesBasis(d)).toBe(mark);
+    d = addCharacterPicture(d, hana, "sh1", true);
+    expect([d.characters[0].sheetAssetId, d.characters[0].imageAssetId]).toEqual(["sh1", "p1"]);
+    expect(addCharacterPicture(d, "gone", "p9", false)).toBe(d);
+    d = { ...d, world: { ...d.world, refAssetIds: ["w1"] }, style: { ...d.style, refAssetIds: ["r1"], sampleAssetId: "s1", candidates: ["s1"] } };
+    expect(seriesAssetIds(d).sort()).toEqual(["p1", "p2", "r1", "s1", "sh1", "w1"]);
+  });
+
+  it("the picture model gets the style first, references named by their position, and no text in the picture", () => {
+    let d = planned();
+    d = { ...d, world: { ...d.world, refAssetIds: ["w1", "w2", "w3", "w4"] }, style: { ...d.style, refAssetIds: ["r1", "r2"] } };
+    const s = styleSamplePrompt(d);
+    expect(s.aspect).toBe("16:9");
+    // style references first, then at most three of the world's
+    expect(s.references).toEqual(["r1", "r2", "w1", "w2", "w3"]);
+    expect(s.prompt).toContain("ART STYLE (the point of this picture — every later picture of the series copies it): 2D cel animation, bold rounded outlines, flat pastel colours");
+    expect(s.prompt).toContain("Image references 1-2: STYLE references.");
+    expect(s.prompt).toContain("Image references 3-5: design references for this world");
+    expect(s.prompt).toContain("In the scene: 하나 (여섯 살)");
+    expect(s.prompt).toContain("Must not appear: 욕설.");
+    expect(s.prompt).toContain("No text, no captions");
+    expect(() => styleSamplePrompt(createSeries("빈", "shorts"))).toThrow("먼저 화풍 설명이나 스타일 프롬프트를 적으세요");
+
+    const hana = d.characters[0].id;
+    d = { ...d, style: { ...d.style, sampleAssetId: "s1" }, characters: d.characters.map((c) => (c.id === hana ? { ...c, refAssetIds: ["c1", "c2"] } : c)) };
+    const one = characterPrompt(d, hana, false);
+    expect([one.aspect, one.references]).toEqual(["3:4", ["s1", "c1", "c2"]]);
+    expect(one.prompt).toContain("Image reference 1: the series' style sample.");
+    expect(one.prompt).toContain("Image references 2-3: this character's design references from the team.");
+    expect(one.prompt).toContain("Appearance: 단발머리 Costume: 노란 우비");
+    expect(one.prompt).toContain("A single figure, not a sheet with several views.");
+    // the sheet needs the 기준 그림, and is drawn from it
+    expect(() => characterPrompt(d, hana, true)).toThrow("하나: 먼저 기준 그림을 정하세요");
+    d = addCharacterPicture(d, hana, "p1", false);
+    const sheet = characterPrompt(d, hana, true);
+    expect([sheet.aspect, sheet.references]).toEqual(["16:9", ["p1", "s1"]]);
+    expect(sheet.prompt).toContain("front view, three-quarter view, side view, back view");
+
+    const plan = seriesPlan({ target: "sx_character", model: "nano_banana_2_1", characterId: hana, count: 2 }, d);
+    expect([plan.kind, plan.items.length, plan.items[0].label]).toEqual(["hf_sx_char", 2, "하나 기준 그림 · Nano Banana 2.1 · 1K"]);
+    expect(plan.items[0].meta).toEqual({ model: "nano_banana_2_1", aspect: "3:4", characterId: hana, sheet: false });
+    expect(plan.items[0].medias).toEqual([{ assetId: "s1", role: "image_references" }, { assetId: "c1", role: "image_references" }, { assetId: "c2", role: "image_references" }]);
+    expect(seriesPlan({ target: "sx_style", model: "nano_banana_2_1" }, d).kind).toBe("hf_sx_style");
+    expect(() => seriesPlan({ target: "sx_style", model: "nope" }, d)).toThrow("지원하지 않는 이미지 모델입니다.");
+    // the style and the adopted sample reach the later stages' AI
+    expect(seriesContext(d, "all")).toContain("[스타일(화풍)]\n굵은 외곽선과 파스텔 평면 채색\n스타일 프롬프트: 2D cel animation");
   });
 });
 

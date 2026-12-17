@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
-import type { JobView } from "@/lib/types";
+import type { AssetView, JobView } from "@/lib/types";
 import { PLAN_JOB_LABEL, isPlanJob, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
 import { STATUS_LABEL, type StageStatus } from "@/lib/series/model";
 import type { Jobs } from "../use-jobs";
@@ -13,7 +13,13 @@ export type PlanCtx = {
   jobs: Jobs;
   /** saves pending edits, then sends the request (the AI reads exactly what is on screen) */
   ask: (kind: PlanJob, input?: PlanInputT) => Promise<string | null>;
+  /** the pictures this document shows (uploads and generated ones), by id */
+  assets: Map<string, AssetView>;
+  addAsset: (a: AssetView) => void;
+  /** saves pending edits; false when they could not be saved */
+  flush: () => Promise<number | boolean>;
 };
+export const NO_ASSETS: Pick<PlanCtx, "assets" | "addAsset"> = { assets: new Map(), addAsset: () => {} };
 const Ctx = createContext<PlanCtx | null>(null);
 export const PlanProvider = Ctx.Provider;
 export function usePlan() {
@@ -21,6 +27,9 @@ export function usePlan() {
   if (!v) throw new Error("usePlan outside PlanProvider");
   return v;
 }
+
+/** A picture of the visual stage drawn by the picture model, finished and stored. */
+export const isPictureJob = (j: JobView) => j.kind.startsWith("hf_sx_") && Boolean((j.output as { assetId?: string } | null)?.assetId);
 
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
 
@@ -36,20 +45,24 @@ export function useAutoApply<T>(opts: {
   commit: (next: T, kind: "ai_apply", note: string | null) => Promise<number | false>;
   apply: (data: T, kind: PlanJob, output: unknown, input: PlanInputT) => T;
   onApplied?: (job: JobView) => void;
+  /** pictures drawn by the picture model (hf_sx_* jobs): how a finished one goes into the document */
+  pictures?: (data: T, job: JobView) => T;
 }) {
   const busy = useRef(false);
   const failed = useRef(new Set<string>());
-  const { jobs, canEdit, hold, data, commit, apply, onApplied } = opts;
+  const { jobs, canEdit, hold, data, commit, apply, onApplied, pictures } = opts;
   useEffect(() => {
     if (!canEdit || hold || busy.current) return;
     // oldest first, so answers land in the order they were asked for
-    const job = [...jobs.jobs].reverse().find((j) => isPlanJob(j.kind) && j.status === "done" && j.applied_version === null && j.output && !failed.current.has(j.id));
+    const job = [...jobs.jobs].reverse().find((j) => (isPlanJob(j.kind) || (pictures && isPictureJob(j))) && j.status === "done" && j.applied_version === null && j.output && !failed.current.has(j.id));
     if (!job) return;
     busy.current = true;
     void (async () => {
       try {
-        const next = apply(data, job.kind as PlanJob, job.output, (job.input ?? {}) as PlanInputT);
-        const v = await commit(next, "ai_apply", `${PLAN_JOB_LABEL[job.kind as PlanJob]} 결과 적용`);
+        const picture = !isPlanJob(job.kind);
+        const next = picture ? pictures!(data, job) : apply(data, job.kind as PlanJob, job.output, (job.input ?? {}) as PlanInputT);
+        const label = picture ? String((job.input as { label?: string } | null)?.label ?? "그림").split(" · ")[0] : PLAN_JOB_LABEL[job.kind as PlanJob];
+        const v = await commit(next, "ai_apply", `${label} 결과 적용`);
         if (v) {
           await jobs.markApplied(job.id, v);
           onApplied?.(job);
@@ -60,7 +73,7 @@ export function useAutoApply<T>(opts: {
         busy.current = false;
       }
     })();
-  }, [jobs, canEdit, hold, data, commit, apply, onApplied]);
+  }, [jobs, canEdit, hold, data, commit, apply, onApplied, pictures]);
 }
 
 /** A button that asks the AI for a stage's draft, with its running and failed states. */
@@ -76,9 +89,11 @@ export function AiButton(props: {
   small?: boolean;
   /** a note box under the button: what the team wants from this draft */
   withNote?: boolean;
+  /** which jobs of this kind are this button's (one button per character) */
+  match?: (j: JobView) => boolean;
 }) {
   const { jobs, ask, canEdit } = usePlan();
-  const latest = jobs.jobs.find((j) => j.kind === props.kind);
+  const latest = jobs.jobs.find((j) => j.kind === props.kind && (props.match?.(j) ?? true));
   const running = Boolean(latest && active(latest));
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState(false);

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { writeFileSync } from "node:fs";
 import type { ReactNode } from "react";
 import { PlanProvider, type PlanCtx } from "@/app/projects/[id]/series/shared";
-import { CharactersStage, IdeaStage, LoglineStage, PlanStage, WorldStage, type SeriesDoc } from "@/app/projects/[id]/series/stages";
+import { CharactersStage, IdeaStage, LoglineStage, PlanStage, StyleStage, WorldStage, type SeriesDoc } from "@/app/projects/[id]/series/stages";
 import { STAGES, approveStage, createSeries, editStage, type SeriesData } from "@/lib/series/model";
 import { applySeriesJob } from "@/lib/series/jobs";
 import type { Jobs } from "@/app/projects/[id]/use-jobs";
@@ -14,13 +14,14 @@ import { applyEpisodeJob } from "@/lib/series/jobs";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, refresh: () => {} }) }));
 
+let shot = 0;
 /** Render a stage with an in-memory document (no Supabase). */
-function render(data: SeriesData, node: (doc: SeriesDoc) => ReactNode, canEdit = true): string {
+function render(data: SeriesData, node: (doc: SeriesDoc) => ReactNode, canEdit = true, extra: Partial<PlanCtx> = {}): string {
   const doc = { data, version: 3, status: "saved", edit: () => {}, flush: async () => true, commit: async () => 4 } as unknown as SeriesDoc;
   const jobs = { jobs: [], requestPlan: async () => null, markApplied: async () => {}, requestError: null } as unknown as Jobs;
-  const ctx: PlanCtx = { projectId: "p", workspaceId: "w", canEdit, jobs, ask: async () => null };
+  const ctx: PlanCtx = { projectId: "p", workspaceId: "w", canEdit, jobs, ask: async () => null, assets: new Map(), addAsset: () => {}, flush: async () => true, ...extra };
   const html = renderToStaticMarkup(<PlanProvider value={ctx}>{node(doc)}</PlanProvider>);
-  if (process.env.UI_OUT) writeFileSync(`${process.env.UI_OUT}/${expect.getState().currentTestName?.replace(/[^a-z0-9가-힣]+/gi, "_").slice(-40)}.html`, html);
+  if (process.env.UI_OUT) writeFileSync(`${process.env.UI_OUT}/${expect.getState().currentTestName?.replace(/[^a-z0-9가-힣]+/gi, "_").slice(-40)}_${shot++}.html`, html);
   return html;
 }
 
@@ -73,6 +74,47 @@ describe("series stage screens", () => {
     expect(cast).toContain("캐릭터 다시 만들기");
     expect(cast).toContain("+ 인물 더하기");
     expect(cast).toContain("승인하고 다음: 회차 작업 →");
+  });
+
+  it("visual: reference pictures and picture generation on the world, style and character stages", () => {
+    let d = work();
+    const pic = (id: string) => [id, { id, kind: "design_ref", name: `${id}.png`, mime: "image/png", sizeBytes: 1, width: 10, height: 10, projectId: "p", createdAt: "", url: `https://x/${id}.png`, previewUrl: `https://x/${id}_p.jpg` }] as const;
+    const assets = new Map([pic("w1"), pic("r1"), pic("s1"), pic("s2"), pic("c1"), pic("p1"), pic("p2")]) as PlanCtx["assets"];
+    const empty = render(d, (doc) => <StyleStage doc={doc} go={go} />);
+    expect(empty).toContain("5. 스타일");
+    expect(empty).toContain("화풍 제안 받기");
+    expect(empty).toContain("먼저 화풍 설명이나 스타일 프롬프트를 채우세요.");
+    expect(empty).toContain("화풍 참고 그림 <span");
+    expect(empty).toContain("0/6장");
+    expect(render(d, (doc) => <WorldStage doc={doc} go={go} />)).toContain("참고 그림을 먼저 올리세요.");
+
+    d = { ...d, world: { ...d.world, refAssetIds: ["w1"] }, style: { ...d.style, description: "굵은 선", prompt: "bold outlines", refAssetIds: ["r1"], sampleAssetId: "s1", candidates: ["s2", "s1"] } };
+    const hana = d.characters[0].id;
+    d = { ...d, characters: d.characters.map((c) => (c.id === hana ? { ...c, refAssetIds: ["c1"], imageAssetId: "p1", images: ["p2", "p1"] } : c)) };
+    const world = render(d, (doc) => <WorldStage doc={doc} go={go} />, true, { assets });
+    expect(world).toContain("https://x/w1_p.jpg");
+    expect(world).toContain("참고 그림을 읽어 ‘모습’ 채우기");
+    const style = render(d, (doc) => <StyleStage doc={doc} go={go} />, true, { assets });
+    expect(style).toContain("참고 그림으로 화풍 다시 정리");
+    expect(style).toContain("스타일 샘플 더 그리기");
+    expect(style).toContain("Nano Banana 2.1 · 1K");
+    expect(style.match(/채택됨/g)).toHaveLength(1);
+    expect(style.match(/이 샘플 채택/g)).toHaveLength(1);
+    expect(style).toContain("샘플로 채택");
+    expect(style).toContain("승인하고 다음: 캐릭터 →");
+    const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} />, true, { assets });
+    expect(cast).toContain("6. 캐릭터");
+    expect(cast).toContain("하나의 기준 그림");
+    expect(cast).toContain("기준 그림 후보 더 그리기");
+    expect(cast).toContain("캐릭터 시트 그리기");
+    expect(cast).toContain("참고 그림을 읽어 외형·의상 채우기");
+    // the uploaded reference and the other candidate can each become the 기준 그림
+    expect(cast.match(/>기준 그림으로</g)).toHaveLength(2);
+    // a reviewer sees the pictures, and no buttons that change them
+    const reviewer = render(d, (doc) => <CharactersStage doc={doc} go={go} />, false, { assets });
+    expect(reviewer).toContain("https://x/p1_p.jpg");
+    expect(reviewer).not.toContain(">기준 그림으로<");
+    expect(reviewer).not.toContain("+ 그림 올리기");
   });
 
   it("an approved stage offers the next one; one approved before an earlier change asks for another look; reviewers only read", () => {
