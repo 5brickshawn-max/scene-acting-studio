@@ -6,9 +6,10 @@ import { runJob } from "@/lib/ai/run";
 import { expireStaleClaudeJobs } from "@/lib/jobs-server";
 import { JOB_KINDS, JOB_STEP } from "@/lib/ai/schemas";
 
-// AI jobs run after the response is sent. 800 s is the Vercel Pro limit (Opus + several images can pass
-// 300 s); a job cut off anyway is closed after 15 minutes (lib/jobs-server.ts).
-export const maxDuration = 800;
+// AI jobs run after the response is sent. 300 s is the Vercel Hobby limit (2026-12-17: the team moves off Pro,
+// whose 800 s let Opus with several images run longer); the Claude call ends 20 s before it (CLAUDE_BUDGET_MS in
+// lib/ai/run.ts), and a job cut off anyway is closed after 6 minutes (lib/jobs-server.ts).
+export const maxDuration = 300;
 
 const Body = z.object({
   kind: z.enum(JOB_KINDS),

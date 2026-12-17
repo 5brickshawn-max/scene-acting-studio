@@ -45,3 +45,21 @@ describe("what the team sees when an AI request fails (2026-11-25: a bare 400 on
     expect(refusedForFallback(new Error("fallback"))).toBe(false);
   });
 });
+
+describe("AI jobs inside the Vercel Hobby limit (2026-12-17: 300 s per function)", () => {
+  it("ends the job's Claude calls before the route stops, and closes a cut-off job only after the route's time", async () => {
+    const { readFileSync } = await import("node:fs");
+    const route = readFileSync("src/app/api/projects/[id]/ai/route.ts", "utf-8");
+    const run = readFileSync("src/lib/ai/run.ts", "utf-8");
+    const jobs = readFileSync("src/lib/jobs-server.ts", "utf-8");
+    const seconds = Number(route.match(/export const maxDuration = (\d+);/)?.[1]);
+    expect(seconds).toBe(300);
+    const budget = Number(run.match(/export const CLAUDE_BUDGET_MS = ([\d_]+);/)?.[1].replace(/_/g, ""));
+    expect(budget).toBeLessThan(seconds * 1000);
+    expect(budget).toBeGreaterThanOrEqual(seconds * 1000 - 30_000);
+    // every call of one job shares the job's deadline (the storyboard's jump fix is a second call)
+    expect(run.match(/callClaude\([^;]*?deadline\s*,?\s*\)/gs)?.length).toBe(3);
+    const timeout = jobs.match(/CLAUDE_JOB_TIMEOUT_MS = (\d+) \* 60_000;/);
+    expect(Number(timeout?.[1]) * 60).toBeGreaterThan(seconds);
+  });
+});

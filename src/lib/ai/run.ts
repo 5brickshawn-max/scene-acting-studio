@@ -35,6 +35,11 @@ import { aiErrorLog, aiErrorMessage, apiReason, refusedForFallback } from "./err
 
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 const client = new Anthropic();
+/**
+ * How long a job's Claude calls may take, all of them and their retries together: 20 s inside the AI route's 300 s
+ * (the Vercel Hobby limit, 2026-12-17), so a slow job gets a message instead of being cut off and left "running".
+ */
+export const CLAUDE_BUDGET_MS = 280_000;
 
 type ImageBlock = Anthropic.Beta.BetaImageBlockParam;
 type TextBlock = Anthropic.Beta.BetaTextBlockParam;
@@ -127,9 +132,11 @@ async function callClaude<S extends z.ZodType>(
   system: string,
   messages: Anthropic.Beta.BetaMessageParam[],
   effort: "low" | "medium" | "high" = "high",
+  /** the job's deadline (epoch ms): every call of one job shares the route's time */
+  deadline = Date.now() + CLAUDE_BUDGET_MS,
 ) {
-  const started = Date.now();
-  const send = (eff: "low" | "medium" | "high", maxTokens: number, timeout: number, withFallback: boolean) =>
+  const left = () => Math.max(1000, deadline - Date.now());
+  const send = (eff: "low" | "medium" | "high", maxTokens: number, withFallback: boolean) =>
     client.beta.messages.parse(
       {
         model: MODEL,
@@ -141,32 +148,36 @@ async function callClaude<S extends z.ZodType>(
         // If a safety classifier declines, retry on Anthropic's recommended fallback model.
         ...(withFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
       },
-      // an explicit timeout (within the route's 800 s) lets a non-streaming request use the larger budget
-      { timeout },
+      // an explicit timeout lets a non-streaming request use the larger budget; the signal also ends the SDK's own
+      // retries at the deadline
+      { timeout: left(), signal: AbortSignal.timeout(left()) },
     );
-  const once = (eff: "low" | "medium" | "high", maxTokens: number, timeout = 12 * 60 * 1000) =>
-    send(eff, maxTokens, timeout, true).catch((e: unknown) => {
+  const once = (eff: "low" | "medium" | "high", maxTokens: number) =>
+    send(eff, maxTokens, true).catch((e: unknown) => {
       // the fallback is optional: when the API refuses its header or its field (a beta retired or not enabled for
       // the organization, a model without one), the same request goes once more without it
       if (!refusedForFallback(e)) throw e;
       console.warn(`[ai] the request was refused for its fallback (${apiReason(e as { message?: string })}); sent again without it`);
-      return send(eff, maxTokens, timeout, false);
+      return send(eff, maxTokens, false);
     });
   // An answer cut off at the budget comes back as unfinished JSON (the SDK fails to parse it, or reports max_tokens).
   const cutOff = (e: unknown) => e instanceof Error && /Failed to parse structured output|Unterminated string|Unexpected end of JSON/i.test(e.message);
   const TOO_LONG = "응답이 너무 길어 중간에 끊겼습니다. 컷 수를 줄이거나 시나리오를 나눠 다시 시도해주세요.";
+  // the deadline passed: the request's own timeout, or the signal ending a retry
+  const slow = (e: unknown) => e instanceof Anthropic.APIConnectionTimeoutError || e instanceof Anthropic.APIUserAbortError;
+  const TOO_SLOW = "AI 답이 시간 안에 끝나지 않아 멈췄습니다. 컷 수를 줄이거나 시나리오를 나눠 다시 시도해주세요.";
+  const named = (e: unknown) => (cutOff(e) ? new Error(TOO_LONG) : slow(e) ? new Error(TOO_SLOW) : e);
   let res: Awaited<ReturnType<typeof once>>;
   try {
     res = await once(effort, 40000);
     if (res.stop_reason === "max_tokens") throw new Error("Failed to parse structured output: max_tokens");
   } catch (e) {
-    // one more try with less reasoning (more of the budget left for the answer), while there is time left
-    if (!cutOff(e) || Date.now() - started > 5 * 60_000) throw cutOff(e) ? new Error(TOO_LONG) : e;
+    // one more try with less reasoning (more of the budget left for the answer), while a minute is left
+    if (!cutOff(e) || deadline - Date.now() < 60_000) throw named(e);
     try {
-      // the retry must finish inside the route's 800 s
-      res = await once(effort === "high" ? "medium" : "low", 40000, Math.max(60_000, 780_000 - (Date.now() - started)));
+      res = await once(effort === "high" ? "medium" : "low", 40000);
     } catch (e2) {
-      throw cutOff(e2) ? new Error(TOO_LONG) : e2;
+      throw named(e2);
     }
   }
   if (res.stop_reason === "refusal") {
@@ -827,7 +838,13 @@ const storyboardJumps = (data: ProjectData, out: StoryboardOutT) => cutWarnings(
  * is kept only when it has fewer jumps; a failed revision keeps the first design.
  */
 type ClaudeResult = Awaited<ReturnType<typeof callClaude>>;
-async function reviseJumps(data: ProjectData, schema: z.ZodType, first: Anthropic.Beta.BetaMessageParam, result: ClaudeResult): Promise<ClaudeResult> {
+async function reviseJumps(
+  data: ProjectData,
+  schema: z.ZodType,
+  first: Anthropic.Beta.BetaMessageParam,
+  result: ClaudeResult,
+  deadline: number,
+): Promise<ClaudeResult> {
   const found = storyboardJumps(data, result.output as StoryboardOutT);
   if (!found.some((w) => w.kind === "jump")) return result;
   const auto = data.expressionSetup.autoLength;
@@ -849,6 +866,7 @@ async function reviseJumps(data: ProjectData, schema: z.ZodType, first: Anthropi
         },
       ],
       "medium",
+      deadline,
     );
     const left = storyboardJumps(data, again.output as StoryboardOutT).filter((w) => w.kind === "jump").length;
     const before = found.filter((w) => w.kind === "jump").length;
@@ -875,6 +893,7 @@ export async function runJob(jobId: string) {
   const { data: job } = await sb.from("ai_jobs").select("*").eq("id", jobId).maybeSingle<JobRow>();
   if (!job) return;
   await sb.from("ai_jobs").update({ status: "running" }).eq("id", jobId);
+  const deadline = Date.now() + CLAUDE_BUDGET_MS;
   try {
     const { data: ver } = await sb
       .from("project_versions")
@@ -889,7 +908,7 @@ export async function runJob(jobId: string) {
     let result: Awaited<ReturnType<typeof callClaude>>;
     if (job.kind === "consult") {
       const messages = await consultMessages(job, data);
-      result = await callClaude(consultSchemaFor(job.step, data.mode === "storyboard"), BASE_SYSTEM, messages, "medium");
+      result = await callClaude(consultSchemaFor(job.step, data.mode === "storyboard"), BASE_SYSTEM, messages, "medium", deadline);
     } else {
       const req = await buildRequest(job, data);
       if (!req) throw new Error("알 수 없는 작업입니다.");
@@ -897,12 +916,12 @@ export async function runJob(jobId: string) {
       // (Effort stays fixed per kind: changing it would also miss the prompt cache.)
       const effort =
         job.kind === "write_dialogue" || job.kind === "plan_acting" || job.kind === "check_prompt" || job.kind === "check_acting" || job.kind === "write_english" ? "medium" : "high";
-      const started = Date.now();
       const first: Anthropic.Beta.BetaMessageParam = { role: "user", content: cacheThroughLastImage(req.content) };
-      result = await callClaude(req.schema, BASE_SYSTEM, [first], effort);
-      // 컷 분할 (Shot-X): the app's own jump check reads the storyboard design; what it finds goes back once to be fixed
-      if (job.kind === "design_expressions" && data.mode === "storyboard" && Date.now() - started < 6 * 60_000)
-        result = await reviseJumps(data, req.schema, first, result);
+      result = await callClaude(req.schema, BASE_SYSTEM, [first], effort, deadline);
+      // 컷 분할 (Shot-X): the app's own jump check reads the storyboard design; what it finds goes back once to be fixed,
+      // while two minutes of the job's time are left (one that runs out keeps the first design)
+      if (job.kind === "design_expressions" && data.mode === "storyboard" && deadline - Date.now() > 120_000)
+        result = await reviseJumps(data, req.schema, first, result, deadline);
     }
     const u = result.usage;
     // the model that answered (a server-side fallback can answer with another model than asked)

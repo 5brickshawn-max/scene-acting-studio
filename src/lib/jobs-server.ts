@@ -6,8 +6,8 @@
  */
 import { supabaseAdmin } from "@/lib/supabase/server";
 
-/** Longer than the AI route's time budget (800 s), so a job that can still finish is never closed. */
-export const CLAUDE_JOB_TIMEOUT_MS = 15 * 60_000;
+/** Longer than the AI route's time budget (300 s), so a job that can still finish is never closed. */
+export const CLAUDE_JOB_TIMEOUT_MS = 6 * 60_000;
 export const TIMEOUT_MESSAGE = "AI 작업이 시간 안에 끝나지 않아 멈췄습니다. 다시 시도하세요.";
 
 export async function expireStaleClaudeJobs(projectId: string) {
