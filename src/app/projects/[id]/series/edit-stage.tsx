@@ -13,6 +13,7 @@ import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
 import { useMissingAssets } from "./visual";
 import { Reel, recordingType, saveBlob } from "./reel";
+import type { MasterKind } from "./master";
 
 type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "edit" | "board">;
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}.${Math.floor((t % 1) * 10)}`;
@@ -54,7 +55,7 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
   const look = useMemo(() => ({ cues: reel.cues.map((c) => ({ start: c.start, dur: c.dur, text: c.text })), subsOn: e.subsOn, fadeOut: e.fadeOut, fadeIn: e.fadeIn, title: reel.title, credits: reel.credits }), [reel, e.subsOn, e.fadeOut, e.fadeIn]);
   const lookRef = useRef(look);
   lookRef.current = look;
-  const [busy, setBusy] = useState<null | { phase: "load" | "record"; done: number; of: number }>(null);
+  const [busy, setBusy] = useState<null | { phase: "load" | "record" | "sound" | "frames"; done: number; of: number }>(null);
   const busyRef = useRef(false);
   busyRef.current = Boolean(busy);
   useEffect(() => {
@@ -115,6 +116,65 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
     setBusy(null);
     void player.current?.seek(0);
   }
+
+  // 고화질 내보내기: frame by frame (master.ts), where the browser can encode
+  const [kind, setKind] = useState<MasterKind | null | undefined>(undefined);
+  useEffect(() => {
+    let dead = false;
+    const [w, h] = SIZES[aspect][res];
+    void import("./master").then((m) => m.masterKind(w, h)).then((k) => !dead && setKind(k), () => !dead && setKind(null));
+    return () => {
+      dead = true;
+    };
+  }, [aspect, res]);
+  async function exportMaster() {
+    if (!kind || !loaded) return;
+    setError(null);
+    setFile((f) => (f && URL.revokeObjectURL(f.url), null));
+    const [w, h] = SIZES[aspect][res];
+    const name = `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "episode"}_${res}.${kind.ext}`;
+    // a long film is written straight to a file the user picks (it would not fit in memory)
+    type Picker = (o: object) => Promise<{ createWritable: () => Promise<WritableStream & { abort: () => Promise<void> }> }>;
+    const pick = (window as unknown as { showSaveFilePicker?: Picker }).showSaveFilePicker;
+    let writable: (WritableStream & { abort: () => Promise<void> }) | null = null;
+    if (pick) {
+      try {
+        const handle = await pick({ suggestedName: name, types: [{ description: "영상", accept: { [kind.ext === "mp4" ? "video/mp4" : "video/webm"]: [`.${kind.ext}`] } }] });
+        writable = await handle.createWritable();
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        writable = null; // no file access here: keep the film in memory and download it
+      }
+    }
+    player.current?.pause();
+    abort.current = new AbortController();
+    setBusy({ phase: "load", done: 0, of: sources.length });
+    try {
+      const { exportMaster: run } = await import("./master");
+      const out = await run({
+        clips: sources,
+        look,
+        head: reel.head,
+        tail: reel.tail,
+        music: music?.url ? { url: music.url, volume: e.music.volume, duck: e.music.duck } : null,
+        width: w,
+        height: h,
+        kind,
+        file: writable as never,
+        signal: abort.current.signal,
+        onProgress: setBusy,
+      });
+      if (out.blob) {
+        setFile({ url: URL.createObjectURL(out.blob), name, size: out.blob.size });
+        saveBlob(out.blob, name);
+      } else setDone(`고른 파일에 저장했습니다 (${name} · 초당 ${out.fps}프레임${out.sound ? "" : " · 소리 없음"}).`);
+    } catch (err) {
+      await writable?.abort().catch(() => {});
+      setError(err instanceof Error ? err.message : "내보내지 못했습니다.");
+    }
+    setBusy(null);
+  }
+  const [done, setDone] = useState<string | null>(null);
 
   // 음악
   const [uploading, setUploading] = useState(false);
@@ -390,14 +450,23 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
           {busy ? (
             <button className="btn" onClick={() => abort.current?.abort()}>멈추기</button>
           ) : (
-            <button className="btn btn-primary" disabled={!loaded || !type} onClick={() => void exportFilm()}>영상 한 파일로 내보내기 ({fmtSeconds(reel.seconds)})</button>
+            <>
+              {kind && <button className="btn btn-primary" disabled={!loaded} onClick={() => (setDone(null), void exportMaster())}>고화질로 내보내기 ({fmtSeconds(reel.seconds)})</button>}
+              <button className={`btn ${kind ? "" : "btn-primary"}`} disabled={!loaded || !type} onClick={() => (setDone(null), void exportFilm())}>{kind ? "화면 녹화로 내보내기" : `영상 한 파일로 내보내기 (${fmtSeconds(reel.seconds)})`}</button>
+            </>
           )}
           <button className="btn btn-sm" disabled={!reel.cues.length} onClick={() => saveBlob(new Blob([srtOf(reel)], { type: "application/x-subrip" }), `${title}.srt`)}>자막 파일 (.srt)</button>
           <button className="btn btn-sm" onClick={() => saveBlob(new Blob(["\ufeff" + cutListOf(reel, (id) => { const n = reel.clips.findIndex((c) => c.assetId === id); return clipFileName(title, n + 1, reel.clips[n].code, extOf(assets.get(id)?.mime ?? "")); })], { type: "text/csv" }), `${title}_편집목록.csv`)}>편집 목록 (.csv)</button>
         </div>
         {busy && (
           <p className="notice notice-info" aria-live="polite">
-            {busy.phase === "load" ? `영상을 내려받는 중… (${busy.done}/${busy.of})` : `녹화하는 중… ${clock(time)} / ${clock(reel.seconds)}`} — 이 탭을 앞에 둔 채로 기다리세요. 다른 탭으로 가면 녹화가 멈췄다가 돌아오면 이어집니다.
+            {busy.phase === "load"
+              ? `영상을 내려받는 중… (${busy.done}/${busy.of})`
+              : busy.phase === "sound"
+                ? "소리를 섞는 중…"
+                : busy.phase === "frames"
+                  ? `한 프레임씩 만드는 중… ${Math.floor((busy.done / Math.max(1, busy.of)) * 100)}% (${clock((busy.done / Math.max(1, busy.of)) * reel.seconds)} / ${clock(reel.seconds)}) — 이 화면을 닫지 말고 기다리세요. 다른 탭을 봐도 됩니다(느려질 수는 있습니다).`
+                  : `녹화하는 중… ${clock(time)} / ${clock(reel.seconds)} — 이 탭을 앞에 둔 채로 기다리세요. 다른 탭으로 가면 녹화가 멈췄다가 돌아오면 이어집니다.`}
           </p>
         )}
         {file && (
@@ -405,8 +474,14 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
             내보냈습니다: <a className="underline font-semibold" href={file.url} download={file.name}>{file.name}</a> ({(file.size / 1048576).toFixed(1)}MB). 내려받기가 시작되지 않았으면 파일 이름을 누르세요.
           </p>
         )}
+        {done && <p className="notice notice-info">{done}</p>}
         <p className="text-[13px] text-muted">
-          내보내기는 이 브라우저에서 영상을 처음부터 끝까지 한 번 재생하며 녹화합니다(영상 길이만큼 걸립니다). 자막·음악·소리 크기·전환·제목·크레딧이 미리 보기 그대로 들어갑니다. 파일 형식은 {type ? (type.ext === "mp4" ? "MP4" : "WebM(이 브라우저는 MP4 녹화를 지원하지 않습니다. WebM은 일부 재생기에서 앞뒤로 넘기기가 안 될 수 있으니 최신 Chrome을 권합니다)") : "— 이 브라우저는 녹화를 지원하지 않습니다. 최신 Chrome이나 Edge를 쓰세요"}.
+          {kind
+            ? `‘고화질로 내보내기’는 클립 파일에서 프레임을 하나씩 꺼내 다시 인코딩합니다(${kind.ext === "mp4" ? "MP4 · H.264" : "WebM · VP9 — 이 브라우저는 MP4 인코딩을 지원하지 않습니다"}). 컴퓨터가 느려도 끊김이 파일에 들어가지 않고, 긴 회차는 저장할 파일을 먼저 고르면 거기에 바로 씁니다. `
+            : kind === null
+              ? "이 브라우저는 프레임 단위 내보내기를 지원하지 않아 화면 녹화 방식만 쓸 수 있습니다(최신 Chrome·Edge에서는 고화질 내보내기가 나옵니다). "
+              : ""}
+          화면 녹화 방식은 이 브라우저에서 영상을 처음부터 끝까지 한 번 재생하며 녹화합니다(영상 길이만큼 걸립니다). 자막·음악·소리 크기·전환·제목·크레딧이 미리 보기 그대로 들어갑니다. 녹화 방식의 파일 형식은 {type ? (type.ext === "mp4" ? "MP4" : "WebM(이 브라우저는 MP4 녹화를 지원하지 않습니다. WebM은 일부 재생기에서 앞뒤로 넘기기가 안 될 수 있으니 최신 Chrome을 권합니다)") : "— 이 브라우저는 녹화를 지원하지 않습니다. 최신 Chrome이나 Edge를 쓰세요"}.
           방송·OTT 납품용 마스터는 클립과 자막 파일·편집 목록을 내려받아 편집 프로그램에서 다시 조립하는 것이 화질이 가장 좋습니다.
         </p>
       </div>

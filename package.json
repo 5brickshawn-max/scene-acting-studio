@@ -17,6 +17,7 @@
     "@supabase/supabase-js": "^2.118.0",
     "@types/three": "^0.171.0",
     "fflate": "0.8.2",
+    "mediabunny": "^1.66.8",
     "next": "^15.5.28",
     "react": "19.1.0",
     "react-dom": "19.1.0",

@@ -66,6 +66,192 @@ export function wrapLines(text: string, fits: (s: string) => boolean, max = 3): 
   return out.slice(0, max);
 }
 
+/** A picture to draw: a video element's frame or a decoded frame. */
+export type Pic = { src: CanvasImageSource; w: number; h: number };
+
+/**
+ * Draws one moment of the film onto the canvas: the clip's frame (and the one coming up over it in a dissolve),
+ * the subtitle, the fades, the title and the credits. The preview, the recording and the frame-by-frame export all
+ * draw through this, so they look the same.
+ */
+export class Painter {
+  private g: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  constructor(
+    readonly canvas: HTMLCanvasElement | OffscreenCanvas,
+    public look: ReelLook,
+    private clips: ReelSource[],
+    /** where the clips start and end in the film, and the film's length */
+    readonly head: number,
+    readonly end: number,
+    readonly total: number,
+  ) {
+    this.g = canvas.getContext("2d") as CanvasRenderingContext2D;
+    this.g.fillStyle = "#000";
+    this.g.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  /** How bright the picture is at a time (1 = as it is): the fade in, the fade out, the dips to black between clips. */
+  light(t: number): number {
+    const { fadeOut, fadeIn = 0 } = this.look;
+    const clips = this.clips;
+    let k = 1;
+    if (fadeIn > 0 && t < this.head + fadeIn) k = Math.min(k, (t - this.head) / fadeIn);
+    if (fadeOut > 0 && t > this.end - fadeOut) k = Math.min(k, (this.end - t) / fadeOut);
+    for (const c of clips) {
+      if (c.tr !== "dip" || !c.trSec) continue;
+      const half = c.trSec / 2;
+      if (Math.abs(t - c.start) < half) k = Math.min(k, Math.abs(t - c.start) / half);
+    }
+    return Math.max(0, Math.min(1, k));
+  }
+
+  /** `el` null = black (the title card, the credits); "keep" = the frame is not there yet, leave the picture as it is. */
+  paint(el: Pic | null | "keep", over: Pic | null, mix: number, t: number) {
+    const { fadeOut, subsOn, cues, title, credits } = this.look;
+    const canvas = this.canvas;
+    const g = this.g;
+    const W = canvas.width;
+    const H = canvas.height;
+    const put = (v: Pic) => {
+      const k = Math.min(W / v.w, H / v.h);
+      const w = v.w * k;
+      const h = v.h * k;
+      g.drawImage(v.src, (W - w) / 2, (H - h) / 2, w, h);
+    };
+    if (!el) {
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, W, H);
+    } else if (el !== "keep") {
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, W, H);
+      put(el);
+      if (over && mix > 0) {
+        g.globalAlpha = mix;
+        g.fillRect(0, 0, W, H);
+        put(over);
+        g.globalAlpha = 1;
+      }
+    }
+    const cue = subsOn && el && el !== "keep" ? cues.find((x) => t >= x.start && t < x.start + x.dur) : undefined;
+    if (cue) this.subtitle(cue.text, W, H);
+    const light = el ? this.light(t) : 1;
+    if (light < 1) {
+      g.fillStyle = `rgba(0,0,0,${1 - light})`;
+      g.fillRect(0, 0, W, H);
+    }
+    // the title: on its black card, or over the first seconds of the picture
+    if (title) {
+      const from = title.over ? this.head : 0;
+      const u = t - from;
+      if (u >= 0 && u < title.seconds) this.titleCard(title, Math.max(0, Math.min(1, u / 0.5, (title.seconds - u) / 0.5)), W, H);
+    }
+    if (credits?.length && t >= this.end) this.creditLines(credits, Math.max(0, Math.min(1, (t - this.end) / 0.5)), W, H);
+    // the very end (with credits: they go to black too)
+    const tailFade = this.total > this.end + 0.01 ? Math.max(fadeOut, 0.5) : 0;
+    if (tailFade && this.total - t < tailFade) {
+      g.fillStyle = `rgba(0,0,0,${1 - Math.max(0, (this.total - t) / tailFade)})`;
+      g.fillRect(0, 0, W, H);
+    }
+  }
+
+  private titleCard(title: ReelTitle, alpha: number, W: number, H: number) {
+    const g = this.g;
+    const tall = H > W;
+    const font = (px: number, weight: number) => `${weight} ${Math.round(px)}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+    let size = tall ? W * 0.11 : H * 0.11;
+    g.font = font(size, 800);
+    let lines = wrapLines(title.text, (s) => g.measureText(s).width <= W * 0.84, 3);
+    if (lines.length > 2) {
+      size *= 0.75;
+      g.font = font(size, 800);
+      lines = wrapLines(title.text, (s) => g.measureText(s).width <= W * 0.84, 3);
+    }
+    const subSize = size * 0.42;
+    const block = lines.length * size * 1.25 + (title.sub ? subSize * 2 : 0);
+    let y = H / 2 - block / 2 + size;
+    g.save();
+    g.globalAlpha = alpha;
+    g.textAlign = "center";
+    g.textBaseline = "alphabetic";
+    g.lineJoin = "round";
+    const text = (line: string, px: number, yy: number) => {
+      if (title.over) {
+        g.strokeStyle = "rgba(0,0,0,0.85)";
+        g.lineWidth = px * 0.16;
+        g.strokeText(line, W / 2, yy);
+      }
+      g.fillStyle = "#fff";
+      g.fillText(line, W / 2, yy);
+    };
+    for (const line of lines) {
+      text(line, size, y);
+      y += size * 1.25;
+    }
+    if (title.sub) {
+      g.font = font(subSize, 600);
+      text(wrapLines(title.sub, (s) => g.measureText(s).width <= W * 0.84, 1)[0] ?? "", subSize, y + subSize * 0.5);
+    }
+    g.restore();
+  }
+
+  /** The credits, centred. "역할: 이름" is set as two columns around the middle; other lines are centred. */
+  private creditLines(lines: string[], alpha: number, W: number, H: number) {
+    const g = this.g;
+    const tall = H > W;
+    const size = Math.min(tall ? W * 0.05 : H * 0.05, (H * 0.8) / (lines.length * 1.7));
+    const font = (weight: number) => `${weight} ${Math.round(size)}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+    const fit = (s: string, max: number) => {
+      let out = s;
+      while (out.length > 1 && g.measureText(out).width > max) out = out.slice(0, -1);
+      return out === s ? s : `${out.slice(0, -1)}…`;
+    };
+    g.save();
+    g.globalAlpha = alpha;
+    g.textBaseline = "alphabetic";
+    let y = H / 2 - (lines.length * size * 1.7) / 2 + size * 1.2;
+    for (const line of lines) {
+      const m = /^([^:：]{1,20})[:：]\s*(.+)$/.exec(line);
+      if (m) {
+        g.font = font(500);
+        g.textAlign = "right";
+        g.fillStyle = "rgba(255,255,255,0.6)";
+        g.fillText(fit(m[1].trim(), W * 0.4), W / 2 - size * 0.6, y);
+        g.font = font(700);
+        g.textAlign = "left";
+        g.fillStyle = "#fff";
+        g.fillText(fit(m[2].trim(), W * 0.44), W / 2 + size * 0.6, y);
+      } else if (line) {
+        g.font = font(700);
+        g.textAlign = "center";
+        g.fillStyle = "#fff";
+        g.fillText(fit(line, W * 0.9), W / 2, y);
+      }
+      y += size * 1.7;
+    }
+    g.restore();
+  }
+
+  private subtitle(text: string, W: number, H: number) {
+    const g = this.g;
+    const tall = H > W;
+    const size = Math.round(tall ? W * 0.058 : H * 0.052);
+    g.font = `700 ${size}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "alphabetic";
+    g.lineJoin = "round";
+    const lines = wrapLines(text, (s) => g.measureText(s).width <= W * 0.86);
+    const bottom = H - (tall ? H * 0.17 : H * 0.075);
+    lines.forEach((line, i) => {
+      const y = bottom - (lines.length - 1 - i) * size * 1.3;
+      g.strokeStyle = "rgba(0,0,0,0.9)";
+      g.lineWidth = size * 0.2;
+      g.strokeText(line, W / 2, y);
+      g.fillStyle = "#fff";
+      g.fillText(line, W / 2, y);
+    });
+  }
+}
+
 export class Reel {
   time = 0;
   playing = false;
@@ -76,7 +262,7 @@ export class Reel {
   private phase: "head" | "clips" | "tail" = "clips";
   private last = 0;
   private o: ReelOpts;
-  private g: CanvasRenderingContext2D;
+  private p: Painter;
   private slots = new Map<number, Slot>();
   private blobs = new Map<number, string>();
   private idx = 0;
@@ -90,7 +276,6 @@ export class Reel {
 
   constructor(o: ReelOpts) {
     this.o = o;
-    this.g = o.canvas.getContext("2d")!;
     this.head = o.clips.length ? Math.max(0, o.head ?? 0) : 0;
     this.end = o.clips.reduce((t, c) => Math.max(t, c.start + c.seconds), 0);
     this.total = this.end + (o.clips.length ? Math.max(0, o.tail ?? 0) : 0);
@@ -104,8 +289,7 @@ export class Reel {
       a.volume = Math.min(1, o.music.volume);
       this.music = a;
     }
-    this.g.fillStyle = "#000";
-    this.g.fillRect(0, 0, o.canvas.width, o.canvas.height);
+    this.p = new Painter(o.canvas, o, o.clips, this.head, this.end, this.total);
     if (o.clips.length) {
       this.slot(0, o.clips[0].in);
       this.raf = requestAnimationFrame(this.tick);
@@ -115,6 +299,7 @@ export class Reel {
   /** Subtitles and the fade change without reloading the clips. */
   setLook(l: ReelLook) {
     this.o = { ...this.o, ...l };
+    this.p.look = this.o;
   }
 
   private slot(i: number, at: number): Slot {
@@ -298,20 +483,6 @@ export class Reel {
     else s.el.volume = Math.max(0, Math.min(1, v));
   }
 
-  /** How bright the picture is at a time (1 = as it is): the fade in, the fade out, the dips to black between clips. */
-  private light(t: number): number {
-    const { fadeOut, fadeIn = 0, clips } = this.o;
-    let k = 1;
-    if (fadeIn > 0 && t < this.head + fadeIn) k = Math.min(k, (t - this.head) / fadeIn);
-    if (fadeOut > 0 && t > this.end - fadeOut) k = Math.min(k, (this.end - t) / fadeOut);
-    for (const c of clips) {
-      if (c.tr !== "dip" || !c.trSec) continue;
-      const half = c.trSec / 2;
-      if (Math.abs(t - c.start) < half) k = Math.min(k, Math.abs(t - c.start) / half);
-    }
-    return Math.max(0, Math.min(1, k));
-  }
-
   private tick = (now: number) => {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.tick);
@@ -348,162 +519,25 @@ export class Reel {
       mix = Math.max(0, Math.min(1, (this.time - nc.start) / nc.trSec));
       over = ns.el;
       if (this.playing && ns.el.paused && ns.el.readyState >= 2) void ns.el.play().catch(() => {});
-      this.level(ns, nc.volume * mix * this.light(this.time));
+      this.level(ns, nc.volume * mix * this.p.light(this.time));
     }
-    this.level(s, c.volume * (1 - mix) * this.light(this.time));
+    this.level(s, c.volume * (1 - mix) * this.p.light(this.time));
     this.draw(el, over, mix, this.time);
     this.o.onTime?.(this.time);
     if (this.playing && el.readyState >= 1 && (el.currentTime >= end - 0.03 || el.ended)) this.advance();
   };
 
   private draw(el: HTMLVideoElement | null, over: HTMLVideoElement | null, mix: number, t: number) {
-    const { canvas, fadeOut, subsOn, cues, title, credits } = this.o;
-    const g = this.g;
-    const W = canvas.width;
-    const H = canvas.height;
-    const put = (v: HTMLVideoElement) => {
-      const k = Math.min(W / v.videoWidth, H / v.videoHeight);
-      const w = v.videoWidth * k;
-      const h = v.videoHeight * k;
-      g.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
-    };
-    if (!el) {
-      g.fillStyle = "#000";
-      g.fillRect(0, 0, W, H);
-    } else if (el.readyState >= 2 && el.videoWidth) {
-      g.fillStyle = "#000";
-      g.fillRect(0, 0, W, H);
-      put(el);
-      if (over && mix > 0 && over.readyState >= 2 && over.videoWidth) {
-        g.globalAlpha = mix;
-        g.fillRect(0, 0, W, H);
-        put(over);
-        g.globalAlpha = 1;
-      }
-    }
-    const cue = subsOn && el ? cues.find((x) => t >= x.start && t < x.start + x.dur) : undefined;
-    if (cue && el && el.readyState >= 2) this.subtitle(cue.text, W, H);
-    const light = el ? this.light(t) : 1;
-    if (light < 1) {
-      g.fillStyle = `rgba(0,0,0,${1 - light})`;
-      g.fillRect(0, 0, W, H);
-    }
-    // the title: on its black card, or over the first seconds of the picture
-    if (title) {
-      const from = title.over ? this.head : 0;
-      const u = t - from;
-      if (u >= 0 && u < title.seconds) this.titleCard(title, Math.max(0, Math.min(1, u / 0.5, (title.seconds - u) / 0.5)), W, H);
-    }
-    if (credits?.length && t >= this.end) this.creditLines(credits, Math.max(0, Math.min(1, (t - this.end) / 0.5)), W, H);
-    // the very end (with credits: they go to black too)
+    const pic = (v: HTMLVideoElement | null): Pic | null => (v && v.readyState >= 2 && v.videoWidth ? { src: v, w: v.videoWidth, h: v.videoHeight } : null);
+    this.p.paint(el ? (pic(el) ?? "keep") : null, pic(over), mix, t);
+    const { cues, fadeOut } = this.o;
     const tailFade = this.total > this.end + 0.01 ? Math.max(fadeOut, 0.5) : 0;
-    if (tailFade && this.total - t < tailFade) {
-      g.fillStyle = `rgba(0,0,0,${1 - Math.max(0, (this.total - t) / tailFade)})`;
-      g.fillRect(0, 0, W, H);
-    }
     if (this.musicGain && this.ctx && this.o.music) {
       const speaking = this.o.music.duck && cues.some((x) => t >= x.start - 0.2 && t < x.start + x.dur + 0.2);
       const out = tailFade || fadeOut;
       const fade = out > 0 && this.total - t < out ? Math.max(0, (this.total - t) / out) : 1;
       this.musicGain.gain.setTargetAtTime(this.o.music.volume * (speaking ? 0.4 : 1) * fade, this.ctx.currentTime, 0.15);
     }
-  }
-
-  private titleCard(title: ReelTitle, alpha: number, W: number, H: number) {
-    const g = this.g;
-    const tall = H > W;
-    const font = (px: number, weight: number) => `${weight} ${Math.round(px)}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
-    let size = tall ? W * 0.11 : H * 0.11;
-    g.font = font(size, 800);
-    let lines = wrapLines(title.text, (s) => g.measureText(s).width <= W * 0.84, 3);
-    if (lines.length > 2) {
-      size *= 0.75;
-      g.font = font(size, 800);
-      lines = wrapLines(title.text, (s) => g.measureText(s).width <= W * 0.84, 3);
-    }
-    const subSize = size * 0.42;
-    const block = lines.length * size * 1.25 + (title.sub ? subSize * 2 : 0);
-    let y = H / 2 - block / 2 + size;
-    g.save();
-    g.globalAlpha = alpha;
-    g.textAlign = "center";
-    g.textBaseline = "alphabetic";
-    g.lineJoin = "round";
-    const text = (line: string, px: number, yy: number) => {
-      if (title.over) {
-        g.strokeStyle = "rgba(0,0,0,0.85)";
-        g.lineWidth = px * 0.16;
-        g.strokeText(line, W / 2, yy);
-      }
-      g.fillStyle = "#fff";
-      g.fillText(line, W / 2, yy);
-    };
-    for (const line of lines) {
-      text(line, size, y);
-      y += size * 1.25;
-    }
-    if (title.sub) {
-      g.font = font(subSize, 600);
-      text(wrapLines(title.sub, (s) => g.measureText(s).width <= W * 0.84, 1)[0] ?? "", subSize, y + subSize * 0.5);
-    }
-    g.restore();
-  }
-
-  /** The credits, centred. "역할: 이름" is set as two columns around the middle; other lines are centred. */
-  private creditLines(lines: string[], alpha: number, W: number, H: number) {
-    const g = this.g;
-    const tall = H > W;
-    const size = Math.min(tall ? W * 0.05 : H * 0.05, (H * 0.8) / (lines.length * 1.7));
-    const font = (weight: number) => `${weight} ${Math.round(size)}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
-    const fit = (s: string, max: number) => {
-      let out = s;
-      while (out.length > 1 && g.measureText(out).width > max) out = out.slice(0, -1);
-      return out === s ? s : `${out.slice(0, -1)}…`;
-    };
-    g.save();
-    g.globalAlpha = alpha;
-    g.textBaseline = "alphabetic";
-    let y = H / 2 - (lines.length * size * 1.7) / 2 + size * 1.2;
-    for (const line of lines) {
-      const m = /^([^:：]{1,20})[:：]\s*(.+)$/.exec(line);
-      if (m) {
-        g.font = font(500);
-        g.textAlign = "right";
-        g.fillStyle = "rgba(255,255,255,0.6)";
-        g.fillText(fit(m[1].trim(), W * 0.4), W / 2 - size * 0.6, y);
-        g.font = font(700);
-        g.textAlign = "left";
-        g.fillStyle = "#fff";
-        g.fillText(fit(m[2].trim(), W * 0.44), W / 2 + size * 0.6, y);
-      } else if (line) {
-        g.font = font(700);
-        g.textAlign = "center";
-        g.fillStyle = "#fff";
-        g.fillText(fit(line, W * 0.9), W / 2, y);
-      }
-      y += size * 1.7;
-    }
-    g.restore();
-  }
-
-  private subtitle(text: string, W: number, H: number) {
-    const g = this.g;
-    const tall = H > W;
-    const size = Math.round(tall ? W * 0.058 : H * 0.052);
-    g.font = `700 ${size}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
-    g.textAlign = "center";
-    g.textBaseline = "alphabetic";
-    g.lineJoin = "round";
-    const lines = wrapLines(text, (s) => g.measureText(s).width <= W * 0.86);
-    const bottom = H - (tall ? H * 0.17 : H * 0.075);
-    lines.forEach((line, i) => {
-      const y = bottom - (lines.length - 1 - i) * size * 1.3;
-      g.strokeStyle = "rgba(0,0,0,0.9)";
-      g.lineWidth = size * 0.2;
-      g.strokeText(line, W / 2, y);
-      g.fillStyle = "#fff";
-      g.fillText(line, W / 2, y);
-    });
   }
 
   /** Downloads every clip first, so nothing stalls while recording. */
