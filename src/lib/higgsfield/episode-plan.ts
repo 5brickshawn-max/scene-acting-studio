@@ -1,0 +1,74 @@
+/**
+ * 영상 생성 (시리즈 제작): what is sent to the video model for a sequence of an episode — the prompt assembled from
+ * the shots and their acting (lib/series/acting.ts) and the reference pictures it names, in the same order.
+ * Pure: built from the series and the episode documents alone.
+ */
+import { FORMAT_ASPECT, shotCode, textMark, type EpisodeData, type SeriesData } from "@/lib/series/model";
+import { sequencePrompt, sequencesOf } from "@/lib/series/acting";
+import { VIDEO_MODELS, type VideoModel } from "./models";
+import type { Plan } from "./gen";
+import type { VideoAspect } from "./pad";
+
+export type EpisodeSpec = {
+  target: "sx_video";
+  model: string;
+  resolution: string;
+  sceneId: string;
+  /** the sequences to generate (each is known by its first shot's id) */
+  seqIds: string[];
+  /** takes per sequence */
+  count?: number;
+};
+export const isEpisodeSpec = (spec: { target: string }): spec is EpisodeSpec => spec.target === "sx_video";
+
+/** The video models a sequence can be made with: both take reference pictures and a prompt, and speak the lines. */
+export const SERIES_VIDEO_MODELS = ["seedance_2_5", "kling4_0"] as const;
+export type SeriesVideoModel = (typeof SERIES_VIDEO_MODELS)[number];
+export const DEFAULT_SERIES_VIDEO: SeriesVideoModel = "seedance_2_5";
+/** How many reference pictures each takes. */
+export const MAX_VIDEO_REFS: Record<SeriesVideoModel, number> = { seedance_2_5: 30, kling4_0: 10 };
+export const isSeriesVideoModel = (k: string): k is SeriesVideoModel => (SERIES_VIDEO_MODELS as readonly string[]).includes(k);
+export const seriesVideoModel = (k: string): SeriesVideoModel => (isSeriesVideoModel(k) ? k : DEFAULT_SERIES_VIDEO);
+/** The resolutions offered for a sequence (the draft mode repeats frames and is left out). */
+export const seriesResolutions = (m: VideoModel) => m.resolutions.filter((r) => r.key !== "draft");
+export const seriesResolution = (m: VideoModel, key: string) => (seriesResolutions(m).find((r) => r.key === key) ?? seriesResolutions(m).find((r) => r.key === "720p") ?? seriesResolutions(m)[0]).key;
+/** Voice samples go along only to the model that takes audio references, and only when the team turned it on. */
+export const sendsVoices = (ep: EpisodeData, model: string) => ep.videoVoices && model === "seedance_2_5";
+/** One sequence at a time costs real credits: a request makes at most this many clips. */
+export const MAX_VIDEO_BATCH = 8;
+
+/** The clip length the model is asked for: whole seconds, inside what the model makes. */
+export const clipSeconds = (m: VideoModel, seconds: number) => Math.min(m.maxDuration, Math.max(m.minDuration, Math.ceil(seconds - 0.001)));
+
+export function episodeVideoPlan(spec: EpisodeSpec, series: SeriesData, ep: EpisodeData): Plan {
+  if (!isSeriesVideoModel(spec.model)) throw new Error("지원하지 않는 영상 모델입니다.");
+  const vm = VIDEO_MODELS[spec.model];
+  const res = seriesResolutions(vm).find((r) => r.key === spec.resolution);
+  if (!res) throw new Error("이 모델에서 지원하지 않는 해상도입니다.");
+  const sceneIndex = ep.scenes.findIndex((sc) => sc.id === spec.sceneId);
+  const sc = ep.scenes[sceneIndex];
+  if (!sc) throw new Error("씬을 찾을 수 없습니다. 화면을 새로 고친 뒤 다시 시도하세요.");
+  const seqs = sequencesOf(sc);
+  const count = Math.max(1, Math.min(4, Math.round(spec.count ?? 1)));
+  const wanted = [...new Set(spec.seqIds)];
+  if (!wanted.length) throw new Error("생성할 시퀀스가 없습니다.");
+  if (wanted.length * count > MAX_VIDEO_BATCH) throw new Error(`한 번에 ${MAX_VIDEO_BATCH}개까지 생성할 수 있습니다.`);
+  const aspect = FORMAT_ASPECT[series.format] as VideoAspect;
+  const items = wanted.flatMap((id) => {
+    const seq = seqs.find((q) => q.id === id);
+    if (!seq) throw new Error("시퀀스가 바뀌었습니다(쇼트가 다시 나뉘었습니다). 화면을 새로 고친 뒤 다시 시도하세요.");
+    const code = `${shotCode(sceneIndex, seq.first)}${seq.shots.length > 1 ? `–C${String(seq.first + seq.shots.length).padStart(2, "0")}` : ""}`;
+    const built = sequencePrompt(series, ep, sc, seq, { voices: sendsVoices(ep, spec.model) });
+    if (built.refs.length > MAX_VIDEO_REFS[spec.model as SeriesVideoModel])
+      throw new Error(`${code}: 참고 그림이 ${built.refs.length}장입니다. ${vm.label}은(는) ${MAX_VIDEO_REFS[spec.model as SeriesVideoModel]}장까지 받습니다. 시퀀스를 나누거나 쇼트의 소품을 줄이세요.`);
+    const duration = clipSeconds(vm, seq.seconds);
+    const item = {
+      params: { model: vm.model, prompt: built.prompt, aspect_ratio: aspect, duration, ...res.params, ...(built.refs.length ? vm.withReferences : spec.model === "seedance_2_5" ? { mode: "t2v" } : { mode: "text-to-video" }) },
+      medias: [...built.refs.map((r) => ({ assetId: r.assetId, role: "image_references" })), ...built.voices.map((v) => ({ assetId: v.assetId, role: "audio_references" }))],
+      label: `${ep.number}화 ${code} · ${vm.label} · ${res.label} · ${duration}초`,
+      meta: { model: spec.model, resolution: res.key, duration, sceneId: sc.id, seqId: seq.id, code, mark: textMark(built.prompt), prompt: built.prompt },
+    };
+    return Array.from({ length: count }, () => item);
+  });
+  return { kind: "hf_sx_video", step: 4, tool: "generate_video_batch", single: "generate_video", padTo: aspect, items };
+}

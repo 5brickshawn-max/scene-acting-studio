@@ -488,6 +488,27 @@ export const ShotSchema = z.object({
 });
 export type Shot = z.infer<typeof ShotSchema>;
 
+/** 테이크: one generated clip of a sequence. `mark` is the fingerprint of the prompt it was made from. */
+export const MAX_TAKES = 12;
+export const TakeSchema = z.object({
+  assetId: s(64),
+  model: s(60),
+  resolution: s(20),
+  seconds: z.number().min(0).max(120).default(0),
+  mark: s(40),
+  at: s(40),
+  /** 검수 메모 */
+  note: s(300),
+});
+export type Take = z.infer<typeof TakeSchema>;
+export const ClipSchema = z.object({
+  takes: z.array(TakeSchema).max(MAX_TAKES).default([]),
+  /** 채택한 테이크 (asset id) */
+  pick: s(64),
+});
+export type Clip = z.infer<typeof ClipSchema>;
+export const NO_CLIP: Clip = { takes: [], pick: "" };
+
 export const SceneSchema = z.object({
   id: z.string(),
   intExt: z.enum(INT_EXT).default("INT"),
@@ -502,12 +523,14 @@ export const SceneSchema = z.object({
   /** 콘티의 세트: walls and furniture, shared by every shot of the scene */
   set: z.array(PropSchema).max(MAX_SET_PROPS).default([]),
   seqs: z.record(z.string().max(64), SeqMetaSchema).default({}),
+  /** 영상: the takes of each sequence, by the sequence's id (its first shot's id) */
+  clips: z.record(z.string().max(64), ClipSchema).default({}),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
-export const EP_STAGES = ["scenes", "script", "shots", "acting"] as const;
+export const EP_STAGES = ["scenes", "script", "shots", "acting", "video"] as const;
 export type EpStage = (typeof EP_STAGES)[number];
-export const EP_STAGE_LABEL: Record<EpStage, string> = { scenes: "씬 구성", script: "대본", shots: "쇼트 분할", acting: "연기·영상 프롬프트" };
+export const EP_STAGE_LABEL: Record<EpStage, string> = { scenes: "씬 구성", script: "대본", shots: "쇼트 분할", acting: "연기·영상 프롬프트", video: "영상 생성" };
 
 export const EpisodeSchema = z.object({
   schema: z.literal("episode"),
@@ -520,7 +543,12 @@ export const EpisodeSchema = z.object({
   brief: s(2000),
   scenes: z.array(SceneSchema).max(80).default([]),
   /** per stage: the fingerprint of the series plan (and, for the script, the scene cards) when it was approved */
-  approved: z.object({ scenes: s(40), script: s(40), shots: s(40), acting: s(40) }).default({ scenes: "", script: "", shots: "", acting: "" }),
+  approved: z.object({ scenes: s(40), script: s(40), shots: s(40), acting: s(40), video: s(40) }).default({ scenes: "", script: "", shots: "", acting: "", video: "" }),
+  /** the video model and resolution the team last chose for this episode */
+  videoModel: s(40),
+  videoRes: s(20),
+  /** send each speaking character's voice sample along with the clip (models that take audio references) */
+  videoVoices: z.boolean().default(false),
   /** how each character is drawn as a dummy in the 콘티 (by character id) */
   dummies: z.record(z.string().max(64), DummySchema).default({}),
 });
@@ -576,13 +604,27 @@ export function epBasis(d: EpisodeData, stage: EpStage, seriesMark: string) {
   const script = d.scenes.map((sc) => sc.blocks.map((b) => [b.kind, b.character, b.paren, b.text]));
   if (stage === "shots") return hash([seriesMark, cards, script]);
   // the acting follows the shots: what each shows, how it is framed, who is in it and what they say
-  return hash([seriesMark, cards, script, d.scenes.map((sc) => sc.shots.map((sh) => [sh.size, sh.angle, sh.move, sh.seconds, sh.description, sh.characterIds, sh.blockIds, sh.seqBreak]))]);
+  const shots = d.scenes.map((sc) => sc.shots.map((sh) => [sh.size, sh.angle, sh.move, sh.seconds, sh.description, sh.characterIds, sh.blockIds, sh.seqBreak]));
+  if (stage === "acting") return hash([seriesMark, cards, script, shots]);
+  // the video follows the acting (what the prompts are written from) and which take is picked
+  return hash([seriesMark, cards, script, shots, d.scenes.map((sc) => [sc.shots.map((sh) => [sh.id, sh.acting, sh.assetIds, sh.lens]), sc.seqs, Object.entries(sc.clips).filter(([, c]) => c.pick).map(([id, c]) => [id, c.pick]).sort()])]);
 }
+/** Fingerprint of a text (a prompt): tells a take made from an older prompt. */
+export const textMark = (text: string) => hash(text);
 
 export function epStageStatus(d: EpisodeData, stage: EpStage, seriesMark: string): StageStatus {
   const mark = d.approved[stage];
   if (mark) return mark === epBasis(d, stage, seriesMark) ? "approved" : "recheck";
-  const started = stage === "scenes" ? d.scenes.length > 0 : stage === "script" ? d.scenes.some((sc) => sc.blocks.length > 0) : stage === "shots" ? d.scenes.some((sc) => sc.shots.length > 0) : d.scenes.some((sc) => sc.shots.some(hasActing));
+  const started =
+    stage === "scenes"
+      ? d.scenes.length > 0
+      : stage === "script"
+        ? d.scenes.some((sc) => sc.blocks.length > 0)
+        : stage === "shots"
+          ? d.scenes.some((sc) => sc.shots.length > 0)
+          : stage === "acting"
+            ? d.scenes.some((sc) => sc.shots.some(hasActing))
+            : d.scenes.some((sc) => Object.values(sc.clips).some((c) => c.takes.length > 0));
   return started ? "draft" : "empty";
 }
 
@@ -597,6 +639,12 @@ export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string
     const planned = episodePlannedSeconds(d);
     if (d.scenes.length && target && Math.abs(planned - target) > target * 0.25)
       out.push(`씬 길이의 합이 ${fmtSeconds(planned)}로, 회차 길이 ${fmtSeconds(target)}와 25% 넘게 차이 납니다.`);
+  } else if (stage === "video") {
+    if (epStageStatus(d, "acting", seriesMark) !== "approved") out.push("먼저 연기·영상 프롬프트를 승인하세요.");
+    d.scenes.forEach((sc, i) => {
+      const open = sceneSeqIds(sc).filter((id) => !sc.clips[id]?.pick).length;
+      if (open) out.push(`S#${i + 1}: 채택한 테이크가 없는 시퀀스가 ${open}개 있습니다.`);
+    });
   } else if (stage === "acting") {
     if (epStageStatus(d, "shots", seriesMark) !== "approved") out.push("먼저 쇼트 분할을 승인하세요.");
     d.scenes.forEach((sc, i) => {
@@ -639,6 +687,45 @@ export function editEpStage(d: EpisodeData, stage: EpStage | "board", fn: (d: Ep
   const next = fn(d);
   if (stage === "board") return next;
   return epProgress(next.approved[stage] ? { ...next, approved: { ...next.approved, [stage]: "" } } : next);
+}
+
+/** A sequence is one generated clip: consecutive shots of a scene, at most this long and this many. */
+export const SEQ_MAX_SECONDS = 15;
+export const SEQ_MAX_SHOTS = 6;
+/** The ids of a scene's sequences (each is its first shot's id) — the same grouping as acting.ts `sequencesOf`. */
+export function sceneSeqIds(sc: Scene): string[] {
+  const out: string[] = [];
+  let n = 0;
+  let sec = 0;
+  for (const sh of sc.shots) {
+    if (!out.length || sh.seqBreak || n >= SEQ_MAX_SHOTS || sec + sh.seconds > SEQ_MAX_SECONDS + 0.001) {
+      out.push(sh.id);
+      n = 1;
+      sec = sh.seconds;
+    } else {
+      n++;
+      sec += sh.seconds;
+    }
+  }
+  return out;
+}
+
+/** 테이크 추가: a finished clip goes to its sequence; the first one is picked. */
+export function addTake(d: EpisodeData, sceneId: string, seqId: string, take: Take): EpisodeData {
+  return {
+    ...d,
+    scenes: d.scenes.map((sc) => {
+      if (sc.id !== sceneId) return sc;
+      const c = sc.clips[seqId] ?? NO_CLIP;
+      if (c.takes.some((t) => t.assetId === take.assetId)) return sc;
+      const takes = [...c.takes, take].slice(-MAX_TAKES);
+      return { ...sc, clips: { ...sc.clips, [seqId]: { takes, pick: takes.some((t) => t.assetId === c.pick) ? c.pick : take.assetId } } };
+    }),
+  };
+}
+/** The picked clips of the episode, in order. */
+export function pickedClips(d: EpisodeData): { sceneIndex: number; seqId: string; assetId: string }[] {
+  return d.scenes.flatMap((sc, i) => sceneSeqIds(sc).flatMap((id) => (sc.clips[id]?.pick ? [{ sceneIndex: i, seqId: id, assetId: sc.clips[id].pick }] : [])));
 }
 
 /** Which kind of document a stored row is (older rows, the scene-acting ones, have no `schema`). */

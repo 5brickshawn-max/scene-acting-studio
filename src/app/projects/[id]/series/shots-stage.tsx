@@ -47,7 +47,7 @@ import type { Doc } from "../use-project-doc";
 import { AiButton, usePlan } from "./shared";
 import { BoardEditor, type BoardResult } from "./board/editor";
 
-type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "board">;
+type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "board">;
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
 
 function move<T>(arr: T[], i: number, by: number): T[] {

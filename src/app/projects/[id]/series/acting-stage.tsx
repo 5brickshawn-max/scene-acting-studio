@@ -13,7 +13,7 @@ import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
 import { AiButton, usePlan } from "./shared";
 
-type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "board">;
+type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "board">;
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
 const REF_KIND = { character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
 const CHANGE_LABEL = { "": "변화 없음", slow: "아주 천천히", snap: "스냅" } as const;

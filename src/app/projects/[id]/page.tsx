@@ -56,7 +56,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     if (!sp || sp.workspace_id !== ctx.workspaceId) notFound();
     const { data: sv } = await sb.from("project_versions").select("data").eq("project_id", sp.id).eq("version", sp.current_version).single();
     const series = readSeries(sv?.data).data;
-    return <EpisodeEditor {...common} initialData={read.data} recovered={read.recovered} seriesId={sp.id} series={series} number={series.episodes.findIndex((e) => e.projectId === id) + 1} />;
+    return <EpisodeEditor {...common} initialData={read.data} recovered={read.recovered} seriesId={sp.id} series={series} number={series.episodes.findIndex((e) => e.projectId === id) + 1} initialAssets={assets} />;
   }
 
   const { data, recovered } = readProjectData(ver?.data);

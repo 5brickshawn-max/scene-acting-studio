@@ -484,6 +484,7 @@ export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, 
         shots: [],
         set: [],
         seqs: {},
+        clips: {},
       })),
     }));
   }

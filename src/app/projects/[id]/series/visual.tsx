@@ -8,6 +8,7 @@ import { fetchAsset, uploadAsset } from "@/lib/upload";
 import type { JobView } from "@/lib/types";
 import { IMAGE_MODELS, type ImageModelKey } from "@/lib/higgsfield/models";
 import { DEFAULT_SERIES_MODEL, type SeriesSpec } from "@/lib/higgsfield/series-plan";
+import type { EpisodeSpec } from "@/lib/higgsfield/episode-plan";
 import type { Jobs } from "../use-jobs";
 import { defaultVoiceLine, type Character } from "@/lib/series/model";
 import { usePlan } from "./shared";
@@ -165,7 +166,7 @@ type Quote = { credits: number | null; balance: number | null; workspace: string
 export function GenBox(props: {
   label: string;
   /** what to draw — `count` is added from the picker here */
-  spec: SeriesSpec;
+  spec: SeriesSpec | EpisodeSpec;
   /** this box's jobs among the picture jobs */
   match: (j: JobView) => boolean;
   disabled?: boolean;
@@ -174,7 +175,7 @@ export function GenBox(props: {
   /** offer 1·2·4 pictures at once (candidates to pick from) */
   counts?: boolean;
   /** what is made (the waiting texts name it) */
-  what?: "그림" | "목소리";
+  what?: "그림" | "목소리" | "영상";
 }) {
   const { projectId, jobs, canEdit, flush } = usePlan();
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -186,6 +187,7 @@ export function GenBox(props: {
   const failed = mine[0]?.status === "failed" ? mine[0] : null;
   const spec = props.counts ? { ...props.spec, count } : props.spec;
   const voice = props.what === "목소리";
+  const video = props.what === "영상";
 
   async function call(action: "quote" | "generate") {
     setBusy(true);
@@ -218,12 +220,12 @@ export function GenBox(props: {
             if (q) setQuote(q as Quote);
           }}
         >
-          {running ? (voice ? "만드는 중…" : `그리는 중… (${running}장)`) : busy && !quote ? "크레딧 확인 중…" : props.label}
+          {running ? (voice ? "만드는 중…" : video ? `영상 만드는 중… (${running}개)` : `그리는 중… (${running}장)`) : busy && !quote ? "크레딧 확인 중…" : props.label}
         </button>
         {props.counts && (
-          <select className="select w-auto !min-h-8 !py-1 text-[13px]" aria-label="한 번에 그릴 장수" value={count} disabled={!canEdit || busy || running > 0 || Boolean(quote)} onChange={(e) => setCount(Number(e.target.value))}>
-            {[1, 2, 4].map((n) => (
-              <option key={n} value={n}>{n}장</option>
+          <select className="select w-auto !min-h-8 !py-1 text-[13px]" aria-label={video ? "한 번에 만들 테이크 수" : "한 번에 그릴 장수"} value={count} disabled={!canEdit || busy || running > 0 || Boolean(quote)} onChange={(e) => setCount(Number(e.target.value))}>
+            {(video ? [1, 2] : [1, 2, 4]).map((n) => (
+              <option key={n} value={n}>{video ? `테이크 ${n}개` : `${n}장`}</option>
             ))}
           </select>
         )}
@@ -258,7 +260,7 @@ export function GenBox(props: {
       )}
       {running > 0 && (
         <p className="notice notice-info" aria-live="polite">
-          {voice ? "목소리 샘플을 만드는 중입니다(보통 1분 안쪽). 끝나면 여기서 바로 들을 수 있습니다." : "그림을 그리는 중입니다(보통 1~3분). 창을 닫아도 계속되고, 끝나면 여기에 후보로 나타납니다."}
+          {voice ? "목소리 샘플을 만드는 중입니다(보통 1분 안쪽). 끝나면 여기서 바로 들을 수 있습니다." : video ? "영상을 만드는 중입니다(보통 3~10분). 창을 닫아도 계속되고, 이 화면을 열어 두면 끝나는 대로 테이크로 나타납니다." : "그림을 그리는 중입니다(보통 1~3분). 창을 닫아도 계속되고, 끝나면 여기에 후보로 나타납니다."}
         </p>
       )}
       {error && <p className="notice notice-error" role="alert">{error}</p>}

@@ -1,12 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { JobView } from "@/lib/types";
+import type { AssetView, JobView } from "@/lib/types";
 import {
   EP_STAGE_LABEL,
   EP_STAGES,
   INT_EXT,
   STAGES,
   STAGE_LABEL,
+  addTake,
   TIMES,
   approveEpStage,
   blockSeconds,
@@ -36,11 +37,20 @@ import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
 import { ShotsStage } from "./shots-stage";
 import { ActingStage } from "./acting-stage";
-import { AiButton, NO_ASSETS, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
+import { VideoStage } from "./video-stage";
+import { usePictureNudge } from "./visual";
+import { AiButton, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
 
 type EpEdit = EpStage | "board";
 type EpDoc = Doc<EpisodeData, EpEdit>;
 const OPS = { parse: parseEpisode, reopen: (d: EpisodeData, stage: EpEdit) => editEpStage(d, stage, (x) => x) };
+/** A clip the video model finished becomes a take of its sequence. */
+function applyClip(d: EpisodeData, job: JobView): EpisodeData {
+  const assetId = (job.output as { assetId?: string } | null)?.assetId;
+  const input = (job.input ?? {}) as { sceneId?: string; seqId?: string; model?: string; resolution?: string; duration?: number; mark?: string };
+  if (job.kind !== "hf_sx_video" || !assetId || !input.sceneId || !input.seqId) return d;
+  return addTake(d, input.sceneId, input.seqId, { assetId, model: input.model ?? "", resolution: input.resolution ?? "", seconds: input.duration ?? 0, mark: input.mark ?? "", at: job.finished_at ?? new Date().toISOString(), note: "" });
+}
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
 
 export function EpisodeEditor(props: {
@@ -57,10 +67,11 @@ export function EpisodeEditor(props: {
   series: SeriesData;
   /** where this episode stands in the series plan now (0 = no longer in the plan) */
   number: number;
+  initialAssets?: AssetView[];
 }) {
   const doc = useDoc<EpisodeData, EpEdit>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
-  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
+  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.acting ? "video" : props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
   const { series, number } = props;
@@ -75,7 +86,10 @@ export function EpisodeEditor(props: {
     [doc, jobs],
   );
   const apply = useCallback((x: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT) => applyEpisodeJob(x, kind, output, input, series), [series]);
-  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply });
+  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply, pictures: applyClip });
+  usePictureNudge(props.projectId, jobs);
+  const [assets, setAssets] = useState(() => new Map((props.initialAssets ?? []).map((a) => [a.id, a])));
+  const addAsset = useCallback((a: AssetView) => setAssets((m) => (m.has(a.id) ? m : new Map(m).set(a.id, a))), []);
 
   // "빈 씬 모두 쓰기 / 나누기": one request does a few minutes of screen time; the next goes out when its answer is in
   const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots" | "ep_acting">("");
@@ -103,7 +117,7 @@ export function EpisodeEditor(props: {
     });
   }, [chain, jobs.jobs, doc.data, ask]);
 
-  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask, ...NO_ASSETS, flush: doc.flush }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask, doc.flush]);
+  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask, assets, addAsset, flush: doc.flush }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask, assets, addAsset, doc.flush]);
   const d = doc.data;
   const running = jobs.jobs.filter(active).length;
   const openStages = STAGES.filter((s) => stageStatus(series, s) !== "approved");
@@ -166,8 +180,13 @@ export function EpisodeEditor(props: {
           </StageShell>
         )}
         {view === "acting" && (
-          <StageShell {...shell("acting")} help="쇼트를 시퀀스(한 번에 만드는 영상)로 묶고, 쇼트마다 인물의 연기를 설계해 영상 프롬프트를 만듭니다.">
+          <StageShell {...shell("acting")} next={{ label: "영상 생성", go: () => go("video") }} help="쇼트를 시퀀스(한 번에 만드는 영상)로 묶고, 쇼트마다 인물의 연기를 설계해 영상 프롬프트를 만듭니다.">
             <ActingStage doc={doc} series={series} chain={chain === "ep_acting"} setChain={(v) => setChain(v ? "ep_acting" : "")} />
+          </StageShell>
+        )}
+        {view === "video" && (
+          <StageShell {...shell("video")} help="시퀀스마다 영상을 만듭니다. 한 번 만든 영상이 테이크이고, 마음에 드는 테이크를 채택합니다. 영상 모델에는 앞 단계의 프롬프트와 참고 그림(캐릭터 시트·장소·소품)만 보냅니다.">
+            <VideoStage doc={doc} series={series} />
           </StageShell>
         )}
         {view === "script" && (
@@ -274,7 +293,7 @@ function ScenesStage({ doc, target, count, hasSource }: { doc: EpDoc; target: nu
         ))}
       </ol>
       {canEdit && d.scenes.length < 80 && (
-        <button className="btn" onClick={() => set((x) => ({ ...x, scenes: [...x.scenes, { id: newId(), intExt: "INT", place: "", time: "", summary: "", seconds: 0, blocks: [], shots: [], set: [], seqs: {} }] }))}>
+        <button className="btn" onClick={() => set((x) => ({ ...x, scenes: [...x.scenes, { id: newId(), intExt: "INT", place: "", time: "", summary: "", seconds: 0, blocks: [], shots: [], set: [], seqs: {}, clips: {} }] }))}>
           + 씬 더하기
         </button>
       )}

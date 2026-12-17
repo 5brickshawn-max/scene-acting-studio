@@ -14,7 +14,8 @@ import sharp from "sharp";
 import { composeSideBySide, padToAspect, type VideoAspect } from "./pad";
 import { comboParts } from "@/lib/combo";
 import { createHash } from "node:crypto";
-import { docKind, readSeries } from "@/lib/series/model";
+import { docKind, readEpisode, readSeries } from "@/lib/series/model";
+import { episodeVideoPlan, isEpisodeSpec, type EpisodeSpec } from "./episode-plan";
 import { isSeriesSpec, seriesPlan, type SeriesSpec } from "./series-plan";
 import { IMAGE_MODELS, VIDEO_MODELS, isImageModel, isVideoModel, videoDuration } from "./models";
 
@@ -32,12 +33,12 @@ type SceneSpec =
   /** a start or end frame for the video (시작·끝 프레임), drawn at the video's aspect ratio */
   | { target: "frame"; model: string; expressionId: string; shot: Framing; slot: "start" | "end" };
 
-export type GenSpec = SceneSpec | SeriesSpec;
+export type GenSpec = SceneSpec | SeriesSpec | EpisodeSpec;
 
 type Media = { assetId: string; role: string };
 type Item = { params: Record<string, unknown>; medias: Media[]; label: string; meta: Record<string, unknown> };
 export type Plan = {
-  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char" | "hf_sx_asset" | "hf_sx_voice";
+  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char" | "hf_sx_asset" | "hf_sx_voice" | "hf_sx_video";
   step: number;
   tool: "generate_image_batch" | "generate_video_batch" | "generate_audio_batch";
   single: "generate_image" | "generate_video" | "generate_audio";
@@ -62,6 +63,18 @@ async function latestData(projectId: string) {
 async function latestPlan(projectId: string, spec: GenSpec) {
   const { workspaceId, version, raw } = await latestData(projectId);
   const unreadable = "저장된 내용을 읽지 못했습니다. ‘기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.";
+  if (isEpisodeSpec(spec)) {
+    // an episode's clip is written from the episode and from its series (characters, places, style)
+    const ep = readEpisode(raw);
+    if (docKind(raw) !== "episode" || ep.recovered) throw new Error(unreadable);
+    const sb = supabaseAdmin();
+    const { data: sp } = await sb.from("projects").select("workspace_id, current_version").eq("id", ep.data.seriesId).maybeSingle();
+    if (!sp || sp.workspace_id !== workspaceId) throw new Error("이 회차의 작품을 찾을 수 없습니다.");
+    const { data: sv } = await sb.from("project_versions").select("data").eq("project_id", ep.data.seriesId).eq("version", sp.current_version).single();
+    const series = readSeries(sv?.data);
+    if (docKind(sv?.data) !== "series" || series.recovered) throw new Error("작품의 저장된 내용을 읽지 못했습니다.");
+    return { workspaceId, version, p: episodeVideoPlan(spec, series.data, ep.data) };
+  }
   if (isSeriesSpec(spec)) {
     const read = readSeries(raw);
     if (docKind(raw) !== "series" || read.recovered) throw new Error(unreadable);
@@ -286,9 +299,9 @@ async function importMedias(s: McpSession, assetIds: string[], padTo?: VideoAspe
       }
     }
     const { data: signed } = await sb.storage.from("assets").createSignedUrl(path, 600);
-    const r = signed?.signedUrl ? await s.call<{ media_id?: string }>("media_import_url", { url: signed.signedUrl, type: "image" }).catch(() => ({}) as { media_id?: string }) : {};
+    const r = signed?.signedUrl ? await s.call<{ media_id?: string }>("media_import_url", { url: signed.signedUrl, type: isImage ? "image" : String(a.mime).startsWith("audio/") ? "audio" : "auto" }).catch(() => ({}) as { media_id?: string }) : {};
     // a missing reference would shift every "image reference N" in the prompt: stop instead
-    if (!r.media_id) throw new Error(`참고 그림 ‘${a.name}’을(를) Higgsfield에 올리지 못했습니다. 다시 시도하거나 더 작은 파일로 바꾸세요.`);
+    if (!r.media_id) throw new Error(`${isImage ? "참고 그림" : "참고 파일"} ‘${a.name}’을(를) Higgsfield에 올리지 못했습니다. 다시 시도하거나 더 작은 파일로 바꾸세요.`);
     map.set(id, r.media_id);
   }
   return map;
@@ -324,22 +337,36 @@ export function creditsIn(r: unknown): number | null {
 export async function quote(projectId: string, spec: GenSpec) {
   const { workspaceId, p } = await latestPlan(projectId, spec);
   const { s, conn } = await openSession(workspaceId);
-  const { r, bal } = await withWorkspace(s, conn, async () => ({
-    // speech has its own price tool (generate_audio takes no get_cost)
-    r:
-      p.single === "generate_audio"
-        ? await s.call<Record<string, unknown>>("estimate_audio_cost", { params: { ...p.items[0].params, use_unlim: false } })
-        : await s.call<Record<string, unknown>>(p.single, { params: { ...p.items[0].params, use_unlim: false, get_cost: true } }),
-    bal: await s.call<{ credits?: number }>("balance", {}),
-  }));
-  const each = creditsIn(r);
+  // clips of different lengths cost differently: one price per length
+  const lengths = [...new Set(p.items.map((i) => i.params.duration as number | undefined))];
+  const { prices, bal } = await withWorkspace(s, conn, async () => {
+    const prices = new Map<number | undefined, number | null>();
+    for (const len of lengths) {
+      const item = p.items.find((i) => i.params.duration === len)!;
+      // speech has its own price tool (generate_audio takes no get_cost)
+      const r =
+        p.single === "generate_audio"
+          ? await s.call<Record<string, unknown>>("estimate_audio_cost", { params: { ...item.params, use_unlim: false } })
+          : await s.call<Record<string, unknown>>(p.single, { params: { ...item.params, use_unlim: false, get_cost: true } });
+      prices.set(len, creditsIn(r));
+    }
+    return { prices, bal: await s.call<{ credits?: number }>("balance", {}) };
+  });
+  const each = prices.get(lengths[0]) ?? null;
+  const all = p.items.map((i) => prices.get(i.params.duration as number | undefined) ?? null);
+  const total = all.some((x) => x === null) ? null : all.reduce<number>((t, x) => t + (x as number), 0);
   return {
-    credits: each === null ? null : Math.round(each * p.items.length * 100) / 100,
+    credits: total === null ? null : Math.round(total * 100) / 100,
     each,
     count: p.items.length,
     balance: bal.credits ?? null,
     workspace: conn.hf_workspace_name,
-    model: p.items.length > 1 ? `${p.items[0].label.split(" · ").slice(1).join(" · ")} × ${p.items.length}장` : p.items[0].label,
+    model:
+      p.items.length > 1
+        ? p.kind === "hf_sx_video"
+          ? `${p.items[0].label.split(" · ").slice(1, 3).join(" · ")} · 영상 ${p.items.length}개 · 모두 ${p.items.reduce((t, i) => t + ((i.params.duration as number) ?? 0), 0)}초`
+          : `${p.items[0].label.split(" · ").slice(1).join(" · ")} × ${p.items.length}장`
+        : p.items[0].label,
     references: new Set(p.items.flatMap((i) => i.medias.map((m) => m.assetId))).size,
   };
 }
@@ -457,7 +484,7 @@ export async function poll(rowId: string, session?: Opened, known?: Gen | null):
     await sb.from("ai_jobs").update({ status: "failed", error: `${reason} (${g.status}).`, finished_at: new Date().toISOString() }).eq("id", rowId);
     return "failed";
   }
-  const isVideo = row.kind === "hf_video";
+  const isVideo = row.kind === "hf_video" || row.kind === "hf_sx_video";
   const isAudio = row.kind === "hf_sx_voice";
   const mainUrl = resultUrl(g.results, isVideo ? ["rawUrl", "video", "url", "minUrl"] : isAudio ? ["rawUrl", "audio", "url"] : ["rawUrl", "url", "minUrl"]);
   if (g.status !== "completed" || !mainUrl) return "running";

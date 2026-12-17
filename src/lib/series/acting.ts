@@ -9,14 +9,13 @@
  *
  * A sequence is a run of consecutive shots of one scene sent to the video model as one clip (hard cuts inside).
  */
-import { FORMAT_ASPECT, blockSeconds, type Character, type EpisodeData, type Scene, type SeriesData, type Shot } from "./model";
+import { FORMAT_ASPECT, SEQ_MAX_SECONDS, SEQ_MAX_SHOTS, blockSeconds, type Character, type EpisodeData, type Scene, type SeriesData, type Shot } from "./model";
+export { SEQ_MAX_SECONDS, SEQ_MAX_SHOTS };
 import { ANGLE_EN, MOVE_EN, SIZE_EN, aspectOf, layoutLine, type CastEntry } from "./board";
 
 // ───────────────────────── sequences ─────────────────────────
 
 /** One clip: what the video models take well in one go. */
-export const SEQ_MAX_SECONDS = 15;
-export const SEQ_MAX_SHOTS = 6;
 
 export type Sequence = { id: string; first: number; shots: Shot[]; seconds: number };
 
@@ -131,7 +130,10 @@ export const PROMPT_PER_SHOT = 700;
 // ───────────────────────── assembling a sequence's prompt ─────────────────────────
 
 export type PromptRef = { n: number; kind: "character" | "location" | "prop" | "costume"; name: string; assetId: string };
+export type VoiceRef = { n: number; name: string; assetId: string };
 export type SequencePrompt = {
+  /** voice samples sent as audio references, in the order the prompt names them */
+  voices: VoiceRef[];
   prompt: string;
   refs: PromptRef[];
   /** what is missing or will not fit, for the team (Korean) */
@@ -163,7 +165,7 @@ export function locationOf(series: SeriesData, sc: Scene) {
  * the characters in the sequence (their sheet, else their 기준 그림), the place, then the props and costumes its
  * shots name. The acting comes from each shot's design; a shot without one goes with its description alone.
  */
-export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, seq: Sequence): SequencePrompt {
+export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, seq: Sequence, opts: { voices?: boolean } = {}): SequencePrompt {
   const warnings: string[] = [];
   const aspectText = FORMAT_ASPECT[series.format];
   const aspect = aspectOf(aspectText);
@@ -202,6 +204,15 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
           ? `- Image ${r.n}: costume (${r.name}), worn as shown.`
           : `- Image ${r.n}: prop (${r.name}). Keep its shape, colour and size.`;
 
+  // 목소리 샘플: one per character who speaks in this sequence (only where the video model takes audio)
+  const voices: VoiceRef[] = [];
+  if (opts.voices) {
+    const speakers = new Set(seq.shots.flatMap((sh) => shotLines(sc, sh).map((b) => b.character.trim())));
+    for (const c of series.characters)
+      if (speakers.has(c.name.trim()) && c.voiceSampleAssetId) voices.push({ n: voices.length + 1, name: c.name.trim(), assetId: c.voiceSampleAssetId });
+    const without = [...speakers].filter((n) => n && !voices.some((v) => v.name === n));
+    if (without.length) warnings.push(`목소리 샘플이 없는 인물이 말합니다: ${without.join(", ")}. 이 인물의 목소리는 영상마다 달라질 수 있습니다(작품의 캐릭터 단계에서 목소리 샘플을 만드세요).`);
+  }
   const total = seq.shots.reduce((t, sh) => t + sh.seconds, 0);
   const language = series.world.language.trim() || "한국어";
   const head = `${aspectText} animated sequence, ${seq.shots.length} ${seq.shots.length === 1 ? "shot" : "shots"}, ${t1(total)} seconds in all. ${
@@ -252,6 +263,9 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const blocks = [
     head,
     refs.length ? `Reference images:\n${refs.map(refLine).join("\n")}` : "",
+    voices.length
+      ? `Voice references:\n${voices.map((v) => `- Audio ${v.n}: the voice of ${v.name}. Every line ${v.name} says is spoken in this voice — its timbre, age and pitch. The words, the pace and the emotion come from this prompt, not from the recording.`).join("\n")}`
+      : "",
     meta?.setting.trim() ? `SETTING: ${sentence(meta.setting)}` : "",
     meta?.scene.trim() ? `THE SCENE: ${sentence(meta.scene)}` : "",
     meta?.start.trim() ? `FIRST FRAME: ${sentence(meta.start)}` : "",
@@ -266,7 +280,7 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const prompt = blocks.join("\n\n");
   const target = PROMPT_TARGET + PROMPT_PER_SHOT * Math.max(0, seq.shots.length - 3);
   if (prompt.length > target) warnings.push(`프롬프트가 ${prompt.length.toLocaleString()}자입니다. ${target.toLocaleString()}자를 넘으면 영상 모델이 뒤쪽 지시를 흘리기 쉽습니다: 시퀀스를 나누거나 연기 글을 줄이세요.`);
-  return { prompt, refs, warnings, target, designed };
+  return { prompt, refs, voices, warnings, target, designed };
 }
 
 /** A scene's script time against its shots, for the AI's request. */
