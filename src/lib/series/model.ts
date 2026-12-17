@@ -490,6 +490,7 @@ export type Shot = z.infer<typeof ShotSchema>;
 
 /** 테이크: one generated clip of a sequence. `mark` is the fingerprint of the prompt it was made from. */
 export const MAX_TAKES = 12;
+export const MAX_KEYS = 8;
 export const TakeSchema = z.object({
   assetId: s(64),
   model: s(60),
@@ -518,9 +519,12 @@ export const ClipSchema = z.object({
   pick: s(64),
   /** English: corrections added to the prompt of the next take (from a review, or the team's own) */
   fix: s(800),
+  /** 키프레임(선택): pictures of the sequence's first frame, and the one the video starts from ("" = none) */
+  keys: z.array(s(64)).max(MAX_KEYS).default([]),
+  key: s(64),
 });
 export type Clip = z.infer<typeof ClipSchema>;
-export const NO_CLIP: Clip = { takes: [], pick: "", fix: "" };
+export const NO_CLIP: Clip = { takes: [], pick: "", fix: "", keys: [], key: "" };
 
 export const SceneSchema = z.object({
   id: z.string(),
@@ -585,6 +589,8 @@ export const EpisodeSchema = z.object({
   /** the video model and resolution the team last chose for this episode */
   videoModel: s(40),
   videoRes: s(20),
+  /** the picture model of the keyframes */
+  keyModel: s(40),
   /** send each speaking character's voice sample along with the clip (models that take audio references) */
   videoVoices: z.boolean().default(false),
   /** how each character is drawn as a dummy in the 콘티 (by character id) */
@@ -770,6 +776,20 @@ export function addTake(d: EpisodeData, sceneId: string, seqId: string, made: z.
     }),
   };
 }
+/** 키프레임 추가: a first-frame picture goes to its sequence; the first one is used. */
+export function addKey(d: EpisodeData, sceneId: string, seqId: string, assetId: string): EpisodeData {
+  return {
+    ...d,
+    scenes: d.scenes.map((sc) => {
+      if (sc.id !== sceneId) return sc;
+      const c = sc.clips[seqId] ?? NO_CLIP;
+      if (c.keys.includes(assetId)) return sc;
+      const keys = [...c.keys, assetId].slice(-MAX_KEYS);
+      return { ...sc, clips: { ...sc.clips, [seqId]: { ...c, keys, key: c.key && keys.includes(c.key) ? c.key : c.keys.length ? c.key : assetId } } };
+    }),
+  };
+}
+
 /** The picked clips of the episode, in order. */
 export function pickedClips(d: EpisodeData): { sceneIndex: number; seqId: string; assetId: string }[] {
   return d.scenes.flatMap((sc, i) => sceneSeqIds(sc).flatMap((id) => (sc.clips[id]?.pick ? [{ sceneIndex: i, seqId: id, assetId: sc.clips[id].pick }] : [])));

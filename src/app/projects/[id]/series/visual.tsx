@@ -176,6 +176,8 @@ export function GenBox(props: {
   counts?: boolean;
   /** what is made (the waiting texts name it) */
   what?: "그림" | "목소리" | "영상";
+  /** run right before generating (not for the price): what it returns is added to the request */
+  prepare?: () => Promise<Record<string, unknown>>;
 }) {
   const { projectId, jobs, canEdit, flush } = usePlan();
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -198,7 +200,17 @@ export function GenBox(props: {
       setError("저장하지 못한 변경이 있습니다. 저장 상태를 확인한 뒤 다시 시도하세요.");
       return null;
     }
-    const res = await fetch(`/api/projects/${projectId}/higgsfield`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, spec }) });
+    let extra: Record<string, unknown> = {};
+    if (action === "generate" && props.prepare) {
+      try {
+        extra = await props.prepare();
+      } catch (e) {
+        setBusy(false);
+        setError(e instanceof Error ? e.message : "준비하지 못했습니다.");
+        return null;
+      }
+    }
+    const res = await fetch(`/api/projects/${projectId}/higgsfield`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, spec: { ...spec, ...extra } }) });
     const body = await res.json().catch(() => ({}));
     setBusy(false);
     if (!res.ok) {

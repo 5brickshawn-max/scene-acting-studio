@@ -7,6 +7,7 @@ import {
   INT_EXT,
   STAGES,
   STAGE_LABEL,
+  addKey,
   addTake,
   TIMES,
   approveEpStage,
@@ -49,6 +50,7 @@ const OPS = { parse: parseEpisode, reopen: (d: EpisodeData, stage: EpEdit) => ed
 function applyClip(d: EpisodeData, job: JobView): EpisodeData {
   const assetId = (job.output as { assetId?: string } | null)?.assetId;
   const input = (job.input ?? {}) as { sceneId?: string; seqId?: string; model?: string; resolution?: string; duration?: number; mark?: string };
+  if (job.kind === "hf_sx_key" && assetId && input.sceneId && input.seqId) return addKey(d, input.sceneId, input.seqId, assetId);
   if (job.kind !== "hf_sx_video" || !assetId || !input.sceneId || !input.seqId) return d;
   return addTake(d, input.sceneId, input.seqId, { assetId, model: input.model ?? "", resolution: input.resolution ?? "", seconds: input.duration ?? 0, mark: input.mark ?? "", at: job.finished_at ?? new Date().toISOString(), note: "" });
 }

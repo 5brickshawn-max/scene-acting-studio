@@ -38,7 +38,7 @@ export type GenSpec = SceneSpec | SeriesSpec | EpisodeSpec;
 type Media = { assetId: string; role: string };
 type Item = { params: Record<string, unknown>; medias: Media[]; label: string; meta: Record<string, unknown> };
 export type Plan = {
-  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char" | "hf_sx_asset" | "hf_sx_voice" | "hf_sx_video";
+  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char" | "hf_sx_asset" | "hf_sx_voice" | "hf_sx_video" | "hf_sx_key";
   step: number;
   tool: "generate_image_batch" | "generate_video_batch" | "generate_audio_batch";
   single: "generate_image" | "generate_video" | "generate_audio";

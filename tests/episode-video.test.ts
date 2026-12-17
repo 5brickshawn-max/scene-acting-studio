@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { reviewTimes, sequencePrompt, sequencesOf } from "@/lib/series/acting";
+import { keyframePrompt, reviewTimes, sequencePrompt, sequencesOf } from "@/lib/series/acting";
 import { reviewRequest } from "@/lib/series/run";
-import { addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, pickedClips, sceneSeqIds, seriesBasis, textMark, type EpisodeData, type SeriesData } from "@/lib/series/model";
+import { EpisodeSchema, MAX_KEYS, addKey, addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, pickedClips, sceneSeqIds, seriesBasis, textMark, type EpisodeData, type SeriesData } from "@/lib/series/model";
 import { PLAN_OUT, applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
 import { clipSeconds, episodeVideoPlan, seriesResolution, seriesResolutions } from "@/lib/higgsfield/episode-plan";
 import { VIDEO_MODELS } from "@/lib/higgsfield/models";
@@ -223,5 +223,68 @@ describe("AI 검수: stills of a take against the shot list", () => {
     expect(after.indexOf("CORRECTIONS")).toBeGreaterThan(after.indexOf("SHOTS:"));
     expect(textMark(after)).not.toBe(textMark(before));
     expect(parseEpisode(JSON.parse(JSON.stringify(fixed))).scenes[0].clips[a].fix).toBe(out.fix);
+  });
+});
+
+describe("키프레임(선택): the first frame as a picture, then the video from it", () => {
+  it("the picture request: same references, the shot's first moment, the 콘티 as the last picture", () => {
+    const { series, ep } = setup();
+    const sc = ep.scenes[0];
+    const seq = sequencesOf(sc)[0];
+    const built = keyframePrompt(series, ep, sc, seq, { layout: true });
+    expect(built.aspect).toBe("16:9");
+    expect(built.prompt).toContain("very first frame");
+    expect(built.prompt).toContain(`Image ${built.refs.length + 1}: a rough layout`);
+    expect(keyframePrompt(series, ep, sc, seq).prompt).not.toContain("rough layout");
+    const p = episodeVideoPlan({ target: "sx_key", model: "nano_banana_2_1", sceneId: sc.id, seqId: seq.id, count: 2, layoutAssetId: "conti-1" }, series, ep);
+    expect(p.kind).toBe("hf_sx_key");
+    expect(p.tool).toBe("generate_image_batch");
+    expect(p.items).toHaveLength(2);
+    expect(p.items[0].params).toMatchObject({ model: "nano_banana_2_1", aspect_ratio: "16:9", prompt: built.prompt });
+    expect(p.items[0].medias.map((m) => m.assetId)).toEqual([...built.refs.map((r) => r.assetId), "conti-1"]);
+    expect(p.items[0].meta).toMatchObject({ sceneId: sc.id, seqId: seq.id });
+    expect(() => episodeVideoPlan({ target: "sx_key", model: "seedance_2_5", sceneId: sc.id, seqId: seq.id }, series, ep)).toThrow();
+  });
+
+  it("the first picture made is used; picking another or none is kept; the list is capped", () => {
+    const { ep } = setup();
+    const sc = ep.scenes[0];
+    const id = sequencesOf(sc)[0].id;
+    let d = addKey(ep, sc.id, id, "k1");
+    expect(d.scenes[0].clips[id]).toMatchObject({ keys: ["k1"], key: "k1" });
+    d = addKey(d, sc.id, id, "k2");
+    expect(d.scenes[0].clips[id]).toMatchObject({ keys: ["k1", "k2"], key: "k1" });
+    expect(addKey(d, sc.id, id, "k2")).toEqual(d);
+    // the team chose to go without: a new candidate does not switch it back on
+    d = { ...d, scenes: d.scenes.map((s) => ({ ...s, clips: { ...s.clips, [id]: { ...s.clips[id], key: "" } } })) };
+    d = addKey(d, sc.id, id, "k3");
+    expect(d.scenes[0].clips[id].key).toBe("");
+    for (let i = 4; i < 14; i++) d = addKey(d, sc.id, id, `k${i}`);
+    expect(d.scenes[0].clips[id].keys).toHaveLength(MAX_KEYS);
+    expect(EpisodeSchema.safeParse(d).success).toBe(true);
+  });
+
+  it("Seedance takes the keyframe as picture 1 among the references; Kling as the start image alone", () => {
+    const { series, ep } = setup();
+    const sc0 = ep.scenes[0];
+    const seq = sequencesOf(sc0)[0];
+    const d = addKey(ep, sc0.id, seq.id, "key-1");
+    const sc = d.scenes[0];
+    const plain = sequencePrompt(series, d, sc, seq);
+    const ref = sequencePrompt(series, d, sc, seq, { key: "ref" });
+    expect(ref.refs[0]).toMatchObject({ n: 1, kind: "key", assetId: "key-1" });
+    expect(ref.refs).toHaveLength(plain.refs.length + 1);
+    expect(ref.prompt).toContain("Image 1");
+    const a = episodeVideoPlan({ target: "sx_video", model: "seedance_2_5", resolution: "720p", sceneId: sc.id, seqIds: [seq.id] }, series, d).items[0];
+    expect(a.params).toMatchObject({ mode: "omni_reference", prompt: ref.prompt });
+    expect(a.medias[0]).toEqual({ assetId: "key-1", role: "image_references" });
+    expect(a.medias).toHaveLength(plain.refs.length + 1);
+    const b = episodeVideoPlan({ target: "sx_video", model: "kling4_0", resolution: "720p", sceneId: sc.id, seqIds: [seq.id] }, series, d).items[0];
+    expect(b.params).toMatchObject({ mode: "image-to-video" });
+    expect(b.medias).toEqual([{ assetId: "key-1", role: "start_image" }]);
+    expect(String(b.params.prompt)).not.toMatch(/Image [2-9]/);
+    // without a keyframe nothing changes
+    const c = episodeVideoPlan({ target: "sx_video", model: "kling4_0", resolution: "720p", sceneId: sc0.id, seqIds: [seq.id] }, series, ep).items[0];
+    expect(c.params).toMatchObject({ mode: "reference-to-video", prompt: plain.prompt });
   });
 });

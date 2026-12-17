@@ -253,7 +253,7 @@ export function reviewRequest(ep: EpisodeData, series: SeriesData, input: PlanIn
   if (!frames.length) throw new Error("테이크에서 뽑은 장면이 없습니다. 다시 시도하세요.");
   const built = sequencePrompt(series, ep, sc, seq);
   const name = new Map(series.characters.map((c) => [c.id, c.name.trim()]));
-  const kind = { character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
+  const kind = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
   const items = [
     ...built.refs.map((r) => ({ assetId: r.assetId, label: `[참고 그림 ${r.n} — ${kind[r.kind]} ${r.name}: 영상은 이 그림대로여야 합니다]` })),
     ...frames.map((f) => ({ assetId: f.assetId, label: `[테이크의 장면 — 쇼트 ${f.shot}, 영상의 ${f.at}초]` })),

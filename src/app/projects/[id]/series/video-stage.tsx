@@ -5,20 +5,21 @@
  * team picks one per sequence. The picked takes play in order as the episode.
  */
 import { useMemo, useState } from "react";
-import { MAX_TAKES, NO_CLIP, REVIEW_LABEL, fmtSeconds, pickedClips, sceneHeading, sceneSeqIds, shotCode, textMark, type EpisodeData, type Scene, type SeriesData, type Take } from "@/lib/series/model";
-import { reviewTimes, sequencePrompt, sequencesOf, type Sequence } from "@/lib/series/acting";
+import { FORMAT_ASPECT, MAX_KEYS, MAX_TAKES, NO_CLIP, REVIEW_LABEL, fmtSeconds, pickedClips, sceneHeading, sceneSeqIds, shotCode, textMark, type EpisodeData, type Scene, type SeriesData, type Take } from "@/lib/series/model";
+import { keyframePrompt, reviewTimes, sequencePrompt, sequencesOf, type Sequence } from "@/lib/series/acting";
+import { actorsOf, aspectOf, sceneBoards } from "@/lib/series/board";
 import { uploadAsset } from "@/lib/upload";
 import { captureFrames } from "./reel";
-import { VIDEO_MODELS } from "@/lib/higgsfield/models";
-import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, SERIES_VIDEO_MODELS, clipSeconds, sendsVoices, seriesResolution, seriesResolutions, seriesVideoModel, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
+import { IMAGE_MODELS, VIDEO_MODELS } from "@/lib/higgsfield/models";
+import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, sendsVoices, seriesResolution, seriesResolutions, seriesVideoModel, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
 import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
-import { GenBox, useMissingAssets } from "./visual";
+import { GenBox, seriesModel, useMissingAssets } from "./visual";
 
 type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "edit" | "board">;
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
-const REF_KIND = { character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
+const REF_KIND = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
 const inputOf = (j: JobView) => (j.input ?? {}) as { sceneId?: string; seqId?: string };
 
 export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) {
@@ -33,7 +34,7 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
   const running = jobs.jobs.filter((j) => j.kind === "hf_sx_video" && active(j)).length;
   // every clip the document points at, and the pictures the prompts go with
   const ids = useMemo(() => {
-    const clips = d.scenes.flatMap((sc) => Object.values(sc.clips).flatMap((c) => c.takes.map((t) => t.assetId)));
+    const clips = d.scenes.flatMap((sc) => Object.values(sc.clips).flatMap((c) => [...c.takes.map((t) => t.assetId), ...c.keys]));
     const pics = [...series.characters.flatMap((c) => [c.sheetAssetId || c.imageAssetId]), ...series.assets.map((a) => a.imageAssetId)].filter(Boolean);
     return [...new Set([...clips, ...pics])];
   }, [d, series]);
@@ -58,6 +59,14 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
             <select className="select" value={resolution} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, videoModel: model, videoRes: e.target.value }))}>
               {seriesResolutions(vm).map((r) => (
                 <option key={r.key} value={r.key}>{r.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="field-label">첫 프레임 이미지 모델 <span className="font-normal text-muted">(선택 기능)</span></span>
+            <select className="select" value={seriesModel(d.keyModel || series.style.model)} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, keyModel: e.target.value }))}>
+              {Object.entries(IMAGE_MODELS).map(([k, m]) => (
+                <option key={k} value={k}>{m.label}</option>
               ))}
             </select>
           </label>
@@ -235,10 +244,11 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
     }
     setReviewing(null);
   }
-  const built = useMemo(() => sequencePrompt(series, p.ep, sc, seq, { voices: p.voices }), [series, p.ep, sc, seq, p.voices]);
+  const clip = sc.clips[seq.id] ?? NO_CLIP;
+  const key = clip.key ? keyMode(model) : undefined;
+  const built = useMemo(() => sequencePrompt(series, p.ep, sc, seq, { voices: p.voices, key }), [series, p.ep, sc, seq, p.voices, key]);
   const mark = useMemo(() => textMark(built.prompt), [built.prompt]);
   const [show, setShow] = useState(false);
-  const clip = sc.clips[seq.id] ?? NO_CLIP;
   const vm = VIDEO_MODELS[model];
   const length = clipSeconds(vm, seq.seconds);
   const last = seq.first + seq.shots.length - 1;
@@ -285,6 +295,7 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
       ))}
       {Math.abs(length - seq.seconds) > 0.6 && <p className="text-[13px] text-warn">⚠ {vm.label}은(는) {vm.minDuration}~{vm.maxDuration}초 길이만 만듭니다. 이 시퀀스({fmtSeconds(seq.seconds)})는 {length}초로 만들어집니다.</p>}
       {show && <pre className="whitespace-pre-wrap text-[13px] leading-relaxed bg-[#f6f7f3] rounded-md p-3 max-h-[50vh] overflow-auto">{built.prompt}</pre>}
+      <KeyFrames series={series} ep={p.ep} sc={sc} seq={seq} model={model} canEdit={canEdit} setClip={setClip} />
       {(clip.takes.length > 0 || clip.fix) && (
         <label className="block">
           <span className="field-label">다음 테이크에 덧붙일 지시 <span className="font-normal text-muted">(영어 — 프롬프트의 CORRECTIONS에 들어갑니다. 검수 결과에서 넣거나 직접 씁니다)</span></span>
@@ -352,5 +363,104 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
         </ul>
       )}
     </li>
+  );
+}
+
+/**
+ * 첫 프레임 그림 (선택): the picture model draws the first frame of the sequence from the same references; the one
+ * in use goes to the video model, so the look of the clip is settled before the video credits are spent.
+ */
+function KeyFrames(p: { series: SeriesData; ep: EpisodeData; sc: Scene; seq: Sequence; model: SeriesVideoModel; canEdit: boolean; setClip: (fn: (c: Scene["clips"][string]) => Scene["clips"][string]) => void }) {
+  const { series, ep, sc, seq, canEdit } = p;
+  const { assets, workspaceId, projectId } = usePlan();
+  const clip = sc.clips[seq.id] ?? NO_CLIP;
+  const [open, setOpen] = useState(clip.keys.length > 0);
+  const [layout, setLayout] = useState(true);
+  const [show, setShow] = useState(false);
+  const imageModel = seriesModel(ep.keyModel || series.style.model);
+  const hasBoard = Boolean(seq.shots[0].characterIds.length);
+  const withLayout = layout && hasBoard;
+  const built = useMemo(() => keyframePrompt(series, ep, sc, seq, { layout: withLayout }), [series, ep, sc, seq, withLayout]);
+  /** the 콘티 of the first shot, drawn here and uploaded, for the composition */
+  async function prepare(): Promise<Record<string, unknown>> {
+    if (!withLayout) return {};
+    const aspect = aspectOf(FORMAT_ASPECT[series.format]);
+    const cast = series.characters.map((c) => ({ id: c.id, name: c.name.trim() }));
+    const at = sc.shots.findIndex((sh) => sh.id === seq.shots[0].id);
+    const b = sceneBoards(sc.shots, cast, ep.dummies, aspect)[at]?.board;
+    if (!b) return {};
+    const { thumbnail } = await import("./board/draw");
+    const blob = await (await fetch(thumbnail(actorsOf(b.figs, cast, ep.dummies), sc.set, b.cam, aspect, 360))).blob();
+    const up = await uploadAsset({ file: new File([blob], `콘티 ${ep.number}화 ${seq.id}.jpg`, { type: "image/jpeg" }), kind: "acting_ref", workspaceId, projectId });
+    return { layoutAssetId: up.id };
+  }
+  const full = clip.keys.length >= MAX_KEYS;
+  const how = keyMode(p.model) === "start" ? `${VIDEO_MODELS[p.model].label}에는 이 그림만 시작 프레임으로 보냅니다(다른 참고 그림은 보내지 않습니다).` : `${VIDEO_MODELS[p.model].label}에는 이 그림을 1번 참고 그림(영상의 첫 프레임)으로, 다른 참고 그림과 함께 보냅니다.`;
+  return (
+    <div className="rounded-lg border border-line p-2 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="text-sm font-semibold" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? "▾" : "▸"} 첫 프레임 그림 (선택)
+        </button>
+        <span className={`pill ${clip.key ? "pill-ok" : ""}`}>{clip.key ? "영상에 사용" : clip.keys.length ? `후보 ${clip.keys.length}장 · 사용 안 함` : "없음"}</span>
+        {!open && <span className="text-[13px] text-muted">영상을 만들기 전에 첫 장면을 그림으로 먼저 정해 둘 수 있습니다.</span>}
+      </div>
+      {open && (
+        <>
+          <p className="text-[13px] text-muted">
+            이미지 모델이 이 시퀀스의 첫 장면을 같은 참고 그림으로 그립니다. 마음에 드는 그림을 ‘영상에 쓰기’로 고르면 영상이 그 그림에서 시작합니다. {clip.key ? how : "고르지 않으면 지금처럼 참고 그림과 프롬프트만으로 영상을 만듭니다."}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={withLayout} disabled={!canEdit || !hasBoard} onChange={(e) => setLayout(e.target.checked)} />
+              <span>콘티(더미) 구도 함께 보내기{!hasBoard && <span className="text-muted"> — 이 쇼트에는 인물이 없어 콘티가 없습니다</span>}</span>
+            </label>
+            <span className="flex-1" />
+            <button className="btn btn-sm" onClick={() => setShow((v) => !v)}>{show ? "프롬프트 접기" : "그림 프롬프트 보기"}</button>
+          </div>
+          {show && <pre className="whitespace-pre-wrap text-[13px] leading-relaxed bg-[#f6f7f3] rounded-md p-3 max-h-[40vh] overflow-auto">{built.prompt}</pre>}
+          <GenBox
+            what="그림"
+            counts
+            label={clip.keys.length ? "첫 프레임 후보 더 그리기" : "첫 프레임 그리기"}
+            spec={{ target: "sx_key", model: imageModel, sceneId: sc.id, seqId: seq.id }}
+            match={(j) => j.kind === "hf_sx_key" && inputOf(j).seqId === seq.id}
+            prepare={prepare}
+            disabled={full}
+            reason={`첫 프레임 후보는 시퀀스마다 ${MAX_KEYS}장까지 둡니다. 쓰지 않는 그림을 뺀 뒤 그리세요.`}
+          />
+          {clip.keys.length > 0 && (
+            <ul className={`grid gap-2 ${series.format === "shorts" ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-2 sm:grid-cols-4"}`}>
+              {clip.keys.map((id, n) => {
+                const a = assets.get(id);
+                const on = clip.key === id;
+                return (
+                  <li key={id} className={`rounded-lg border p-1.5 space-y-1.5 ${on ? "border-accent bg-[#fff7f1]" : "border-line"}`}>
+                    {a ? (
+                      <a href={a.url} target="_blank" rel="noreferrer" title="크게 보기">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={a.previewUrl} alt={`첫 프레임 후보 ${n + 1}`} className="w-full rounded bg-[#f1f4ec]" loading="lazy" />
+                      </a>
+                    ) : (
+                      <div className="aspect-video grid place-items-center rounded bg-[#f1f4ec] text-[13px] text-muted">불러오는 중…</div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {on && <span className="pill pill-accent">영상에 사용</span>}
+                      {canEdit && !on && <button className="btn btn-sm btn-primary" onClick={() => p.setClip((c) => ({ ...c, key: id }))}>영상에 쓰기</button>}
+                      {canEdit && on && <button className="btn btn-sm" onClick={() => p.setClip((c) => ({ ...c, key: "" }))}>쓰지 않기</button>}
+                      {canEdit && (
+                        <button className="btn btn-sm btn-ghost" title="후보에서 뺍니다(파일은 지워지지 않습니다)" onClick={() => p.setClip((c) => ({ ...c, keys: c.keys.filter((x) => x !== id), key: c.key === id ? "" : c.key }))}>
+                          빼기
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
   );
 }

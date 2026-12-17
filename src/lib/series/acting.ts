@@ -129,7 +129,7 @@ export const PROMPT_PER_SHOT = 700;
 
 // ───────────────────────── assembling a sequence's prompt ─────────────────────────
 
-export type PromptRef = { n: number; kind: "character" | "location" | "prop" | "costume"; name: string; assetId: string };
+export type PromptRef = { n: number; kind: "key" | "character" | "location" | "prop" | "costume"; name: string; assetId: string };
 export type VoiceRef = { n: number; name: string; assetId: string };
 export type SequencePrompt = {
   /** voice samples sent as audio references, in the order the prompt names them */
@@ -165,7 +165,7 @@ export function locationOf(series: SeriesData, sc: Scene) {
  * the characters in the sequence (their sheet, else their 기준 그림), the place, then the props and costumes its
  * shots name. The acting comes from each shot's design; a shot without one goes with its description alone.
  */
-export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, seq: Sequence, opts: { voices?: boolean } = {}): SequencePrompt {
+export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, seq: Sequence, opts: { voices?: boolean; key?: "ref" | "start" } = {}): SequencePrompt {
   const warnings: string[] = [];
   const aspectText = FORMAT_ASPECT[series.format];
   const aspect = aspectOf(aspectText);
@@ -182,6 +182,9 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     }
   const refs: PromptRef[] = [];
   const add = (kind: PromptRef["kind"], name: string, assetId: string) => refs.push({ n: refs.length + 1, kind, name, assetId });
+  // 키프레임: the picture the video opens on goes first
+  const keyId = opts.key ? sc.clips[seq.id]?.key : "";
+  if (keyId) add("key", "첫 프레임", keyId);
   for (const c of people) {
     const pic = c.sheetAssetId || c.imageAssetId;
     if (pic) add("character", c.name.trim(), pic);
@@ -196,7 +199,9 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     else warnings.push(`${a!.name}: 애셋 그림이 없습니다.`);
   }
   const refLine = (r: PromptRef) =>
-    r.kind === "character"
+    r.kind === "key"
+      ? `- Image ${r.n}: the first frame of the video. Open on exactly this picture — its framing, poses, costumes and light — then the action begins.`
+      : r.kind === "character"
       ? `- Image ${r.n}: ${r.name}, character design sheet. Keep this face, proportions, hair and costume exactly, in every shot; the sheet's layout and blank background are not part of the scene.`
       : r.kind === "location"
         ? `- Image ${r.n}: the place (${r.name}). Keep its architecture, layout, colours and light; the camera finds new angles inside it.`
@@ -259,10 +264,16 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   if (!designed) warnings.push("연기 설계가 없는 쇼트가 있습니다. 쇼트 설명만으로 보냅니다.");
   if (total > SEQ_MAX_SECONDS + 0.001) warnings.push(`시퀀스가 ${t1(total)}초입니다. 한 번에 만드는 길이(${SEQ_MAX_SECONDS}초)를 넘으니 쇼트를 나누거나 길이를 줄이세요.`);
 
+  // a model that takes the first frame as its only picture gets no reference list
+  const startOnly = Boolean(keyId) && opts.key === "start";
   const hasSpeech = seq.shots.some((sh) => shotLines(sc, sh).length);
   const blocks = [
     head,
-    refs.length ? `Reference images:\n${refs.map(refLine).join("\n")}` : "",
+    startOnly
+      ? "The start image is the first frame of the video: open on it exactly, then the action begins. The characters, their costumes, the place and the drawing style stay as the start image shows them, in every shot."
+      : refs.length
+        ? `Reference images:\n${refs.map(refLine).join("\n")}`
+        : "",
     voices.length
       ? `Voice references:\n${voices.map((v) => `- Audio ${v.n}: the voice of ${v.name}. Every line ${v.name} says is spoken in this voice — its timbre, age and pitch. The words, the pace and the emotion come from this prompt, not from the recording.`).join("\n")}`
       : "",
@@ -281,7 +292,55 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const prompt = blocks.join("\n\n");
   const target = PROMPT_TARGET + PROMPT_PER_SHOT * Math.max(0, seq.shots.length - 3);
   if (prompt.length > target) warnings.push(`프롬프트가 ${prompt.length.toLocaleString()}자입니다. ${target.toLocaleString()}자를 넘으면 영상 모델이 뒤쪽 지시를 흘리기 쉽습니다: 시퀀스를 나누거나 연기 글을 줄이세요.`);
-  return { prompt, refs, voices, warnings, target, designed };
+  return { prompt, refs: startOnly ? refs.filter((r) => r.kind === "key") : refs, voices, warnings, target, designed };
+}
+
+/**
+ * 키프레임(선택): the picture of a sequence's first frame, drawn by the picture model from the same references the
+ * video gets. With `layout`, the 콘티 of the first shot goes along as the last reference, for the composition only.
+ */
+export function keyframePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, seq: Sequence, opts: { layout?: boolean } = {}): { prompt: string; refs: PromptRef[]; aspect: string; warnings: string[] } {
+  const base = sequencePrompt(series, ep, sc, seq);
+  const refs = base.refs;
+  const sh = seq.shots[0];
+  const aspectText = FORMAT_ASPECT[series.format];
+  const byId = new Map(series.characters.map((c) => [c.id, c]));
+  const meta = sc.seqs[seq.id];
+  const names = sh.characterIds.map((id) => byId.get(id)?.name.trim()).filter(Boolean);
+  const cast: CastEntry[] = series.characters.map((c) => ({ id: c.id, name: c.name.trim() }));
+  const layout = sh.board ? layoutLine(sh.board, cast, ep.dummies, aspectOf(aspectText)) : "";
+  const refLine = (r: PromptRef) =>
+    r.kind === "character"
+      ? `- Image ${r.n}: ${r.name}, character design sheet. Draw this same character — face, hair, proportions, costume. The sheet's layout and blank background are not part of the picture.`
+      : r.kind === "location"
+        ? `- Image ${r.n}: the place (${r.name}). Same architecture, colours and light, seen from this shot's camera.`
+        : r.kind === "costume"
+          ? `- Image ${r.n}: costume (${r.name}), worn as shown.`
+          : `- Image ${r.n}: prop (${r.name}). Same shape, colour and size.`;
+  const poses = sh.acting.cast
+    .map((p) => {
+      const name = byId.get(p.characterId)?.name.trim();
+      return name && (p.state.trim() || p.signs.trim()) ? `${name}: ${[p.state.trim().toLowerCase(), p.signs.trim().replace(/[.]+$/, "")].filter(Boolean).join(" — ")}.` : "";
+    })
+    .filter(Boolean);
+  const lines = [
+    `One frame of an animated series, ${aspectText} ${aspectText === "9:16" ? "vertical" : "horizontal"}: the very first frame of a shot, a finished film frame (not a sheet, not a collage).`,
+    refs.length || opts.layout
+      ? `Reference images:\n${[
+          ...refs.map(refLine),
+          ...(opts.layout ? [`- Image ${refs.length + 1}: a rough layout built from plain dummies. Take from it only the camera angle, the framing and where each figure stands and faces (the name tags say who is who). The dummies, their colours, the grid floor and the tags must not appear in the picture.`] : []),
+        ].join("\n")}`
+      : "",
+    meta?.setting.trim() ? `SETTING: ${sentence(meta.setting)}` : `SETTING: ${sc.intExt === "EXT" ? "Exterior" : "Interior"}, ${sc.place.trim()}${sc.time.trim() ? `, ${sc.time.trim()}` : ""}.`,
+    `SHOT: ${SIZE_EN[sh.size]}, ${ANGLE_EN[sh.angle]}, ${lensWord(sh.lens)}. ${sentence(sh.acting.en.trim() || sh.description.trim())}`,
+    names.length ? `In frame: ${names.join(", ")}${refs.filter((r) => r.kind === "character").length > names.length ? " (nobody else)" : ""}.` : "Nobody in frame.",
+    layout ? `Layout: ${layout}` : "",
+    meta?.start.trim() ? `THE MOMENT: ${sentence(meta.start)} The action has not begun yet.` : "THE MOMENT: the instant before the action of the shot begins; everyone in their starting pose.",
+    ...poses,
+    series.style.prompt.trim() ? `STYLE: ${sentence(series.style.prompt)}` : "",
+    "No text, captions, subtitles, logos, watermarks or borders.",
+  ];
+  return { prompt: lines.filter(Boolean).join("\n"), refs, aspect: aspectText, warnings: base.warnings.filter((w) => !w.includes("프롬프트가") && !w.includes("대사에")) };
 }
 
 /**
