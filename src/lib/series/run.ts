@@ -1,0 +1,189 @@
+/**
+ * Runs one AI job of the series pipeline (server only): reads the document the job was asked for, the series it
+ * belongs to and the scenario it started from, asks Claude for the stage's draft and stores the answer on the job.
+ * The browser applies it to the document (lib/series/jobs.ts).
+ */
+import { supabaseAdmin } from "@/lib/supabase/server";
+import { callClaude, CLAUDE_BUDGET_MS } from "@/lib/ai/run";
+import { aiErrorLog, aiErrorMessage } from "@/lib/ai/errors";
+import {
+  FORMAT_ASPECT,
+  FORMAT_LABEL,
+  ROLE_LABEL,
+  adoptedIdea,
+  adoptedLogline,
+  docKind,
+  fmtSeconds,
+  readEpisode,
+  readSeries,
+  sceneHeading,
+  type EpisodeData,
+  type SeriesData,
+} from "./model";
+import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
+
+export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오의 수석 작가이자 스토리 에디터입니다. 팀과 함께 아이디어 → 로그라인 → 세계관·배경 → 시놉시스·회차 구성 → 캐릭터 → 회차별 씬 구성 → 대본 순서로 작품을 개발합니다. 완성된 대본은 스토리보드와 AI 영상 생성으로 넘어가 애니메이션이 됩니다.
+
+원칙:
+- 모든 답은 한국어로 씁니다(작품의 대사 언어가 따로 정해져 있으면 대사만 그 언어로).
+- 팀이 이미 정한 것(채택한 아이디어·로그라인, 세계관, 인물, 회차 구성, 시나리오 원고)을 바꾸지 않고 그 위에 씁니다. 서로 어긋나는 점이 있으면 앞 단계에서 정한 쪽을 따릅니다.
+- 시나리오 원고가 있으면 원고가 기준입니다. 원고에 있는 사건·인물·대사를 그대로 살리고, 원고에 없는 설정을 지어내어 덧붙이지 않습니다.
+- 당신의 결과는 초안입니다. 사람이 고치고 승인합니다. 그러니 무난한 평균이 아니라 구체적이고 고를 만한 안을 냅니다.
+
+형식별 문법:
+- 쇼츠 시리즈(세로 9:16, 회차 1~3분): 회차는 첫 3초 안에 훅으로 시작하고, 한 회차에 사건 하나, 끝은 다음 화가 궁금해지는 지점에서 끊습니다. 인물은 화면에 1~3명, 장소는 회차당 1~3곳으로 좁힙니다.
+- OTT·TV 시리즈(가로 16:9, 회차 5~30분): 회차마다 기승전결이 닫히고(문제 제기 → 시도와 꼬임 → 가장 어두운 순간 → 해결), 시즌 전체의 큰 흐름이 회차를 관통합니다.
+
+애니메이션 대본의 규칙:
+- 지문은 화면에 보이고 들리는 것만 씁니다. 속마음·설명·배경 지식은 행동, 표정, 소품, 대사로 바꿉니다.
+- 대사는 짧게, 인물마다 말투가 다르게. 한 대사에 한 가지 뜻.
+- 감정은 행동으로 보여 줍니다(겁이 난다 → 뒷걸음질하다 텐트 줄에 걸려 넘어진다).
+- AI 영상이 자주 깨뜨리는 장면을 피해 쉽게 씁니다: 손으로 작은 소품을 정교하게 다루기, 셋 이상이 빠르게 주고받는 대화, 아주 빠른 격투·추격, 화면 속 글자. 꼭 필요하면 인서트 한 컷이나 반응 컷으로 나눠 쓸 수 있게 지문을 끊어 줍니다.`;
+
+type JobRow = { id: string; project_id: string; kind: string; input: PlanInputT; based_on_version: number };
+
+async function currentData(projectId: string): Promise<unknown> {
+  const sb = supabaseAdmin();
+  const { data: p } = await sb.from("projects").select("current_version").eq("id", projectId).maybeSingle();
+  if (!p) return null;
+  const { data: v } = await sb.from("project_versions").select("data").eq("project_id", projectId).eq("version", p.current_version).maybeSingle();
+  return v?.data ?? null;
+}
+
+async function sourceText(d: SeriesData): Promise<string> {
+  if (!d.source.projectId) return "";
+  const raw = (await currentData(d.source.projectId)) as { text?: unknown } | null;
+  return typeof raw?.text === "string" ? raw.text : "";
+}
+
+const list = (items: string[]) => items.filter((x) => x.trim()).map((x) => `- ${x}`).join("\n");
+
+/** The series as later stages read it: only what is decided (adopted, written), stage by stage. */
+export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" | "plan" | "characters" | "all" = "all"): string {
+  const order = ["idea", "logline", "world", "plan", "characters", "all"];
+  const has = (k: string) => order.indexOf(upTo) >= order.indexOf(k);
+  const out: string[] = [];
+  out.push(
+    `[작품 설정]\n제목: ${d.title || "(미정)"}\n형식: ${FORMAT_LABEL[d.format]} · 화면비 ${FORMAT_ASPECT[d.format]}\n분량: ${d.episodeCount}화 × 회차당 ${fmtSeconds(d.episodeSeconds)}${d.genre ? `\n장르: ${d.genre}` : ""}${d.audience ? `\n시청층: ${d.audience}` : ""}`,
+  );
+  const idea = adoptedIdea(d);
+  if (has("idea") && idea) out.push(`[채택한 아이디어]\n${idea.title}\n${idea.pitch}\n훅: ${idea.hook}\n타깃: ${idea.target}${idea.tags.length ? `\n태그: ${idea.tags.join(", ")}` : ""}`);
+  const l = adoptedLogline(d);
+  if (has("logline") && l) out.push(`[채택한 로그라인]\n${l.text}\n주인공: ${l.protagonist}\n목표: ${l.goal}\n장애물: ${l.obstacle}\n대가: ${l.stakes}`);
+  const w = d.world;
+  if (has("world") && (w.summary || w.era || w.place))
+    out.push(
+      `[세계관·배경]\n${w.summary}\n시대: ${w.era}\n장소: ${w.place}\n대사 언어: ${w.language || "한국어"}${w.life ? `\n사회·생활: ${w.life}` : ""}${w.look ? `\n모습: ${w.look}` : ""}${w.tone ? `\n톤: ${w.tone}` : ""}${w.rules.length ? `\n규칙:\n${list(w.rules)}` : ""}${w.taboos.length ? `\n나오면 안 되는 것:\n${list(w.taboos)}` : ""}`,
+    );
+  if (has("plan") && d.synopsis.trim()) out.push(`[시놉시스]\n${d.synopsis}`);
+  if (has("plan") && d.episodes.some((e) => e.title || e.summary))
+    out.push(`[회차 구성]\n${d.episodes.map((e, i) => `${i + 1}화 ${e.title}\n  ${e.summary}${e.hook ? `\n  훅·끝: ${e.hook}` : ""}`).join("\n")}`);
+  if (has("characters") && d.characters.some((c) => c.name.trim()))
+    out.push(
+      `[캐릭터]\n${d.characters
+        .filter((c) => c.name.trim())
+        .map((c) => `${c.name} (${ROLE_LABEL[c.role]}) — ${c.intro}\n  성격: ${c.personality}\n  원하는 것·두려움: ${c.want}\n  외형: ${c.appearance}\n  의상: ${c.costume}\n  목소리·말투: ${c.voice}`)
+        .join("\n")}`,
+    );
+  return out.join("\n\n");
+}
+
+const sourceBlock = (text: string) => (text.trim() ? `[시나리오 원고 — 이 작품의 기준]\n${text}\n[원고 끝]\n\n` : "");
+const note = (input: PlanInputT) => (input.instruction?.trim() ? `\n\n[팀의 요청]\n${input.instruction.trim()}` : "");
+
+function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInputT): string {
+  const n = input.count ?? 3;
+  switch (kind) {
+    case "sx_ideas":
+      return `${seriesContext(d, "idea")}\n\n[소재·조건]\n${d.brief.trim() || "(따로 없음 — 형식과 시청층에 맞는 소재를 제안)"}${
+        d.ideas.length ? `\n\n[이미 나온 아이디어 — 이것들과 겹치지 않게]\n${list(d.ideas.map((i) => `${i.title}: ${i.pitch}`))}` : ""
+      }\n\n위 조건으로 시리즈 애니메이션 아이디어 ${n}개를 만드세요. 서로 방향이 뚜렷하게 달라야 합니다(주인공의 종류, 갈등의 종류, 톤). 아이디어마다 이 형식과 분량(${d.episodeCount}화)으로 계속 이어 갈 수 있는 엔진 — 회차마다 새 사건을 낳는 장치 — 이 있어야 합니다.${note(input)}`;
+    case "sx_scenario":
+      return `${seriesContext(d, "idea")}\n\n위 시나리오 원고를 읽고 기획 문서를 채우세요: 아이디어 카드(제목·피치·훅·타깃·태그), 로그라인(문장과 주인공·목표·장애물·대가), 세계관·배경, 시놉시스, 원고에 나오는 인물 전부, 장르와 시청층. 원고에 적힌 것을 옮기는 일입니다 — 원고에 없는 것은 지어내지 말고, 인물의 외형처럼 원고가 말하지 않는 칸은 원고에서 알 수 있는 만큼만 쓰세요.${note(input)}`;
+    case "sx_loglines":
+      return `${seriesContext(d, "idea")}${
+        d.loglines.length ? `\n\n[이미 나온 로그라인 — 이것들과 다르게]\n${list(d.loglines.map((l) => l.text))}` : ""
+      }\n\n채택한 아이디어로 로그라인 후보 ${n}개를 만드세요. 후보마다 초점이 달라야 합니다(주인공의 결핍, 목표, 장애물 중 무엇을 앞세우는가). 문장은 120자 이내, 고유명사보다 인물의 처지가 보이게.${note(input)}`;
+    case "sx_world":
+      return `${seriesContext(d, "logline")}\n\n이 작품의 세계관·배경을 정하세요. 여기서 정한 시대·장소·모습이 대본의 말투부터 인물의 의상, 장소·소품 그림, 영상까지 모든 단계에 들어갑니다. 그림으로 그릴 수 있게 구체적으로 쓰고, 나오면 안 되는 것에는 시대착오와 시청 연령에 맞지 않는 것을 적으세요.${note(input)}`;
+    case "sx_plan":
+      return `${seriesContext(d, "world")}\n\n작품 전체의 시놉시스와 회차 구성을 쓰세요. 회차는 정확히 ${d.episodeCount}화, 회차당 ${fmtSeconds(d.episodeSeconds)}입니다. 회차마다 그 길이에 담을 수 있는 만큼의 사건만 넣으세요(${d.episodeSeconds <= 180 ? "사건 하나" : "작은 기승전결 하나"}). ${
+        src.trim() ? "원고의 사건 순서를 따라 회차로 나누세요. 원고가 한 회차 분량이면 그 한 회차를 원고대로 두고, 나머지 회차는 원고의 세계와 인물로 이어지는 이야기를 제안하세요." : "첫 화는 세계와 주인공을 사건 속에서 소개하고, 마지막 화는 로그라인의 질문에 답합니다."
+      }${note(input)}`;
+    case "sx_characters":
+      return `${seriesContext(d, "plan")}${
+        d.characters.some((c) => c.name.trim()) ? `\n\n[지금 있는 캐릭터 — 다시 만드는 것이니 살릴 점은 살리고 고치세요]\n${list(d.characters.map((c) => `${c.name} (${ROLE_LABEL[c.role]}): ${c.intro}`))}` : ""
+      }\n\n이 작품의 캐릭터를 만드세요: 주인공과 조연, 회차 구성에 필요한 단역까지. 외형과 의상은 그림의 기준이 되니 체형·얼굴·머리·색·옷을 그릴 수 있게 구체적으로 쓰고, 인물끼리 실루엣과 색이 한눈에 구별되게 하세요. 말투는 대본에서 바로 쓸 수 있게 예를 들어 쓰세요.${note(input)}`;
+    default:
+      return "";
+  }
+}
+
+/** `number`: where the episode stands in the plan now (the plan may have been reordered since the episode was made). */
+function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: SeriesData, src: string, input: PlanInputT): string {
+  const plan = d.episodes[number - 1];
+  const head = `${seriesContext(d, "all")}\n\n[지금 쓰는 회차]\n${number}화 ${plan?.title ?? ep.title}\n${plan?.summary ?? ""}${plan?.hook ? `\n훅·끝: ${plan.hook}` : ""}\n회차 길이: ${fmtSeconds(d.episodeSeconds)}`;
+  if (kind === "ep_scenes")
+    return `${head}\n\n이 회차를 씬으로 나누세요. 씬은 장소나 시간이 바뀌는 곳에서 나뉩니다. 씬마다 실내/실외, 장소 이름, 시간대, 씬 카드(누가 무엇을 하고 이 씬이 끝나면 무엇이 달라지는가), 길이(초)를 씁니다. 씬 길이의 합은 ${d.episodeSeconds}초에 맞추세요. 같은 장소는 같은 이름으로 쓰고, 장소 수는 꼭 필요한 만큼만(장소마다 배경 그림을 만들어야 합니다). ${
+      src.trim() ? "원고에 이 회차의 내용이 있으면 원고의 씬 순서와 사건을 그대로 따르세요." : ""
+    }${note(input)}`;
+  const ids = new Set(input.sceneIds ?? ep.scenes.map((sc) => sc.id));
+  const cards = ep.scenes
+    .map((sc, i) => `${sceneHeading(sc, i)} (${fmtSeconds(sc.seconds)})${ids.has(sc.id) ? " ← 이번에 쓸 씬" : sc.blocks.length ? " (이미 씀)" : ""}\n  ${sc.summary}`)
+    .join("\n");
+  const written = ep.scenes
+    .map((sc, i) => ({ sc, i }))
+    .filter(({ sc }) => !ids.has(sc.id) && sc.blocks.length)
+    .map(({ sc, i }) => `${sceneHeading(sc, i)}\n${sc.blocks.map((b) => (b.kind === "dialogue" ? `  ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text}` : `  ${b.text}`)).join("\n")}`)
+    .join("\n\n");
+  const numbers = ep.scenes.map((sc, i) => (ids.has(sc.id) ? i + 1 : 0)).filter(Boolean);
+  return `${head}\n\n[씬 구성]\n${cards}${written ? `\n\n[이미 쓴 씬의 대본 — 이어서 쓰되 고치지 않음]\n${written}` : ""}\n\n씬 ${numbers.map((n) => `S#${n}`).join(", ")}의 대본을 쓰세요(답의 scene에는 이 번호를 그대로). 씬마다 지문(action)과 대사(dialogue)를 화면에 나오는 순서대로 적습니다. 지문은 한 블록에 한두 문장 — 한 블록이 대략 한 컷이 됩니다. 대사의 인물 이름은 캐릭터 목록의 이름 그대로 쓰세요. 씬마다 정해진 길이에 맞추세요: 대사는 1초에 다섯 글자쯤, 지문 한 블록은 2~4초쯤입니다. ${
+    src.trim() ? "원고에 이 씬의 대사와 지문이 있으면 그대로 옮기고, 길이를 맞추기 위해 꼭 필요한 만큼만 다듬으세요." : ""
+  }${note(input)}`;
+}
+
+export async function runPlanJob(jobId: string) {
+  const sb = supabaseAdmin();
+  const { data: job } = await sb.from("ai_jobs").select("id, project_id, kind, input, based_on_version").eq("id", jobId).maybeSingle<JobRow>();
+  if (!job) return;
+  await sb.from("ai_jobs").update({ status: "running" }).eq("id", jobId);
+  const deadline = Date.now() + CLAUDE_BUDGET_MS;
+  try {
+    if (!isPlanJob(job.kind)) throw new Error("알 수 없는 작업입니다.");
+    const kind = job.kind;
+    const { data: ver } = await sb.from("project_versions").select("data").eq("project_id", job.project_id).eq("version", job.based_on_version).maybeSingle();
+    const what = docKind(ver?.data);
+    let text: string;
+    let src = "";
+    if (what === "series") {
+      const read = readSeries(ver?.data);
+      if (read.recovered || kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
+      src = await sourceText(read.data);
+      if (kind === "sx_scenario" && !src.trim()) throw new Error("시나리오 원고가 없습니다. 원고를 올린 뒤 다시 시도하세요.");
+      text = seriesRequest(kind, read.data, src, job.input ?? {});
+    } else if (what === "episode") {
+      const read = readEpisode(ver?.data);
+      if (read.recovered || !kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
+      const series = readSeries(await currentData(read.data.seriesId));
+      if (series.recovered) throw new Error("이 회차의 작품(시리즈)을 읽지 못했습니다.");
+      src = await sourceText(series.data);
+      const at = series.data.episodes.findIndex((e) => e.projectId === job.project_id);
+      text = episodeRequest(kind, read.data, at >= 0 ? at + 1 : read.data.number, series.data, src, job.input ?? {});
+    } else throw new Error("이 작업은 시리즈 작품에서만 쓸 수 있습니다.");
+
+    // the scenario comes first and is the same for every job of the series: cached, so the next stage reads it cheaply
+    const content = [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), { type: "text" as const, text }];
+    const result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], "medium", deadline);
+    const u = result.usage;
+    console.info(`[ai] ${kind} (${u.model}): input ${u.input} (cache read ${u.cacheRead}, cache write ${u.cacheWrite}), output ${u.output}`);
+    await sb
+      .from("ai_jobs")
+      .update({ status: "done", output: result.output as object, input_tokens: u.input, output_tokens: u.output, finished_at: new Date().toISOString() })
+      .eq("id", jobId);
+  } catch (e) {
+    console.error(aiErrorLog(job.kind, e));
+    // the shared messages speak of cuts and scenarios (the scene tool); here the remedy is a smaller request
+    const message = aiErrorMessage(e).replace("컷 수를 줄이거나 시나리오를 나눠 다시 시도해주세요.", "잠시 후 다시 시도하거나, 한 번에 쓰는 분량을 줄여 주세요.");
+    await sb.from("ai_jobs").update({ status: "failed", error: message, finished_at: new Date().toISOString() }).eq("id", jobId);
+  }
+}

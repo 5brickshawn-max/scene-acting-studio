@@ -17,8 +17,15 @@ export default async function ProjectsPage() {
     .eq("workspace_id", ctx.workspaceId)
     .order("updated_at", { ascending: false })
     .limit(500);
-  const rows = (data ?? []) as Omit<ProjectRow, "thumbUrl">[];
-  const thumbs = await loadAssets({ ids: rows.map((r) => r.thumbnail_asset_id).filter(Boolean) as string[] });
+  // what each row is (a series, one of its episodes, its scenario, or a scene of the earlier tool) never changes,
+  // so it is read from the first version; rows this cannot tell are shown as the earlier kind
+  const { data: firsts } = await sb.from("project_versions").select("project_id, schema:data->>schema").eq("version", 1).order("created_at", { ascending: false }).limit(5000);
+  const schemaOf = new Map(((firsts ?? []) as unknown as { project_id: string; schema: string | null }[]).map((f) => [f.project_id, f.schema]));
+  const rows = ((data ?? []) as Omit<ProjectRow, "thumbUrl" | "docKind">[]).map((r) => {
+    const k = schemaOf.get(r.id);
+    return { ...r, docKind: (k === "series" || k === "episode" || k === "source" ? k : "scene") as ProjectRow["docKind"] };
+  });
+  const thumbs = await loadAssets({ ids: rows.filter((r) => r.docKind === "series").map((r) => r.thumbnail_asset_id).filter(Boolean) as string[] });
   const thumbOf = new Map(thumbs.map((a) => [a.id, a.previewUrl]));
   const projects: ProjectRow[] = rows.map((r) => ({ ...r, thumbUrl: r.thumbnail_asset_id ? thumbOf.get(r.thumbnail_asset_id) ?? null : null }));
 

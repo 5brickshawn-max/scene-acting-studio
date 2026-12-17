@@ -1,0 +1,450 @@
+/**
+ * 시리즈 애니메이션 제작 (2026-12-17): one work is a series — idea or scenario → logline → world → synopsis and
+ * episode plan → characters — and every episode is its own document (scene cards → script; storyboard and video
+ * follow). The reference is Shot-X's pipeline: the AI drafts, people pick, fix and approve, and a stage approved
+ * before something earlier changed asks to be looked at again.
+ *
+ * Storage: each document is one row of `projects` (versions, saving and AI jobs as before). `schema` tells them
+ * apart: "series" (the planning document), "episode" (one episode, pointing at its series) and "source" (the
+ * uploaded scenario text, written once — kept out of the series so every save does not copy it).
+ */
+import { z } from "zod";
+
+export const FORMATS = ["shorts", "series"] as const;
+export type Format = (typeof FORMATS)[number];
+export const FORMAT_LABEL: Record<Format, string> = { shorts: "쇼츠 시리즈 (세로 9:16)", series: "OTT·TV 시리즈 (가로 16:9)" };
+export const FORMAT_HELP: Record<Format, string> = {
+  shorts: "세로 화면 1~3분 회차를 여러 편 잇는 숏폼 애니메이션. 회차마다 첫 3초의 훅과 끝의 다음 화 당김이 중요합니다.",
+  series: "가로 화면 5~30분 회차의 시리즈 애니메이션. 회차마다 기승전결이 닫히고, 시즌 전체의 흐름이 이어집니다.",
+};
+export const FORMAT_ASPECT: Record<Format, string> = { shorts: "9:16", series: "16:9" };
+export const FORMAT_DEFAULTS: Record<Format, { episodeCount: number; episodeSeconds: number }> = {
+  shorts: { episodeCount: 10, episodeSeconds: 90 },
+  series: { episodeCount: 6, episodeSeconds: 420 },
+};
+export const MAX_EPISODES = 60;
+export const MAX_EPISODE_SECONDS = 30 * 60;
+/** The scenario text a series starts from (its own document). */
+export const MAX_SOURCE_CHARS = 300_000;
+
+export function newId() {
+  return globalThis.crypto.randomUUID();
+}
+
+const s = (max = 4000) => z.string().max(max).default("");
+
+// ───────────────────────── Series (planning) ─────────────────────────
+
+export const IdeaSchema = z.object({
+  id: z.string(),
+  title: s(200),
+  pitch: s(1200),
+  hook: s(600),
+  target: s(300),
+  tags: z.array(z.string().max(40)).max(8).default([]),
+});
+export type Idea = z.infer<typeof IdeaSchema>;
+
+export const LoglineSchema = z.object({
+  id: z.string(),
+  text: s(400),
+  protagonist: s(300),
+  goal: s(300),
+  obstacle: s(300),
+  stakes: s(300),
+});
+export type Logline = z.infer<typeof LoglineSchema>;
+
+export const WorldSchema = z.object({
+  /** 한 문단: 이 세계가 어떤 곳인가 */
+  summary: s(2000),
+  era: s(300),
+  place: s(300),
+  language: s(60),
+  /** 사회·생활, 기술·마법 수준 */
+  life: s(1200),
+  /** 의상·건축·거리·소품의 모습 (그림에 들어갈 것) */
+  look: s(1200),
+  /** 이 세계의 규칙 (마법의 한계, 약속) */
+  rules: z.array(z.string().max(300)).max(12).default([]),
+  /** 나오면 안 되는 것 (시대착오, 연령 기준) */
+  taboos: z.array(z.string().max(120)).max(16).default([]),
+  tone: s(600),
+});
+export type World = z.infer<typeof WorldSchema>;
+
+export const ROLES = ["lead", "support", "minor"] as const;
+export type Role = (typeof ROLES)[number];
+export const ROLE_LABEL: Record<Role, string> = { lead: "주인공", support: "조연", minor: "단역" };
+
+export const CharacterSchema = z.object({
+  id: z.string(),
+  name: s(60),
+  role: z.enum(ROLES).default("support"),
+  /** 나이·직업·한 줄 소개 */
+  intro: s(300),
+  personality: s(800),
+  /** 원하는 것과 두려워하는 것 */
+  want: s(600),
+  appearance: s(800),
+  costume: s(600),
+  /** 목소리와 말투 */
+  voice: s(600),
+});
+export type Character = z.infer<typeof CharacterSchema>;
+
+export const EpisodePlanSchema = z.object({
+  id: z.string(),
+  title: s(200),
+  summary: s(1500),
+  /** 첫 장면의 훅, 또는 다음 화로 당기는 끝 */
+  hook: s(600),
+  /** the episode's own document (created when the episode is first opened) */
+  projectId: s(64),
+});
+export type EpisodePlan = z.infer<typeof EpisodePlanSchema>;
+
+export const STAGES = ["idea", "logline", "world", "plan", "characters"] as const;
+export type Stage = (typeof STAGES)[number];
+export const STAGE_LABEL: Record<Stage, string> = {
+  idea: "아이디어",
+  logline: "로그라인",
+  world: "세계관·배경",
+  plan: "시놉시스·회차 구성",
+  characters: "캐릭터",
+};
+
+const ApprovedSchema = z.object(Object.fromEntries(STAGES.map((k) => [k, s(40)])) as Record<Stage, ReturnType<typeof s>>);
+
+export const SeriesSchema = z.object({
+  schema: z.literal("series"),
+  title: s(200),
+  /** read by save_project (the list's progress): the first stage not approved yet, and the last approved one */
+  currentStep: z.number().int().default(0),
+  approvedThrough: z.number().int().default(-1),
+  format: z.enum(FORMATS).default("shorts"),
+  episodeCount: z.number().int().min(1).max(MAX_EPISODES).default(10),
+  episodeSeconds: z.number().int().min(15).max(MAX_EPISODE_SECONDS).default(90),
+  genre: s(200),
+  audience: s(200),
+  /** what the idea cards are made from: keywords, a situation, a wish */
+  brief: s(2000),
+  /** the scenario this series starts from, if any */
+  source: z.object({ projectId: s(64), fileName: s(200), chars: z.number().int().default(0) }).default({ projectId: "", fileName: "", chars: 0 }),
+  ideas: z.array(IdeaSchema).max(40).default([]),
+  ideaId: s(64),
+  loglines: z.array(LoglineSchema).max(24).default([]),
+  loglineId: s(64),
+  world: WorldSchema.default(() => WorldSchema.parse({})),
+  synopsis: s(6000),
+  episodes: z.array(EpisodePlanSchema).max(MAX_EPISODES).default([]),
+  characters: z.array(CharacterSchema).max(40).default([]),
+  /** per stage: the fingerprint of everything before it at the moment it was approved ("" = not approved) */
+  approved: ApprovedSchema.default(() => ApprovedSchema.parse({})),
+});
+export type SeriesData = z.infer<typeof SeriesSchema>;
+
+export function createSeries(title: string, format: Format, opts: { episodeCount?: number; episodeSeconds?: number } = {}): SeriesData {
+  const d = FORMAT_DEFAULTS[format];
+  return SeriesSchema.parse({
+    schema: "series",
+    title,
+    format,
+    episodeCount: opts.episodeCount ?? d.episodeCount,
+    episodeSeconds: opts.episodeSeconds ?? d.episodeSeconds,
+  });
+}
+
+export const adoptedIdea = (d: SeriesData) => d.ideas.find((i) => i.id === d.ideaId) ?? null;
+export const adoptedLogline = (d: SeriesData) => d.loglines.find((l) => l.id === d.loglineId) ?? null;
+
+function hash(v: unknown) {
+  const str = JSON.stringify(v);
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36) + str.length.toString(36);
+}
+
+/** What a stage decides (what later stages are built on). */
+function stageContent(d: SeriesData, stage: Stage): unknown {
+  switch (stage) {
+    case "idea":
+      return [d.format, d.episodeCount, d.episodeSeconds, d.genre, d.audience, d.source.projectId, adoptedIdea(d)];
+    case "logline":
+      return adoptedLogline(d);
+    case "world":
+      return d.world;
+    case "plan":
+      return [d.synopsis, d.episodes.map((e) => [e.title, e.summary, e.hook])];
+    case "characters":
+      return d.characters;
+  }
+}
+
+/** The fingerprint of everything a stage is built on (the stages before it). */
+export function basisOf(d: SeriesData, stage: Stage) {
+  return hash(STAGES.slice(0, STAGES.indexOf(stage)).map((k) => stageContent(d, k)));
+}
+
+/** Everything an episode is built on: the whole plan. */
+export function seriesBasis(d: SeriesData) {
+  return hash(STAGES.map((k) => stageContent(d, k)));
+}
+
+export type StageStatus = "empty" | "draft" | "approved" | "recheck";
+export const STATUS_LABEL: Record<StageStatus, string> = { empty: "시작 전", draft: "작업 중", approved: "승인됨", recheck: "다시 확인 필요" };
+
+export function stageFilled(d: SeriesData, stage: Stage): boolean {
+  switch (stage) {
+    case "idea":
+      return Boolean(adoptedIdea(d));
+    case "logline":
+      return Boolean(adoptedLogline(d)?.text.trim());
+    case "world":
+      return Boolean(d.world.summary.trim() || d.world.era.trim() || d.world.place.trim());
+    case "plan":
+      return Boolean(d.synopsis.trim()) && d.episodes.length > 0;
+    case "characters":
+      return d.characters.some((c) => c.name.trim());
+  }
+}
+
+function stageStarted(d: SeriesData, stage: Stage): boolean {
+  if (stageFilled(d, stage)) return true;
+  switch (stage) {
+    case "idea":
+      return d.ideas.length > 0;
+    case "logline":
+      return d.loglines.length > 0;
+    case "plan":
+      return Boolean(d.synopsis.trim()) || d.episodes.length > 0;
+    default:
+      return false;
+  }
+}
+
+export function stageStatus(d: SeriesData, stage: Stage): StageStatus {
+  const mark = d.approved[stage];
+  if (mark) return mark === basisOf(d, stage) ? "approved" : "recheck";
+  return stageStarted(d, stage) ? "draft" : "empty";
+}
+
+/** What keeps a stage from being approved (empty = it can be). */
+export function stageIssues(d: SeriesData, stage: Stage): string[] {
+  const out: string[] = [];
+  switch (stage) {
+    case "idea":
+      if (!adoptedIdea(d)) out.push("아이디어를 하나 채택하세요.");
+      break;
+    case "logline": {
+      const l = adoptedLogline(d);
+      if (!l) out.push("로그라인을 하나 채택하세요.");
+      else if (!l.text.trim()) out.push("채택한 로그라인의 문장이 비어 있습니다.");
+      break;
+    }
+    case "world":
+      if (!d.world.summary.trim()) out.push("세계관 요약을 적으세요.");
+      if (!d.world.era.trim() || !d.world.place.trim()) out.push("시대와 장소를 적으세요.");
+      break;
+    case "plan":
+      if (!d.synopsis.trim()) out.push("시놉시스를 적으세요.");
+      if (d.episodes.length !== d.episodeCount) out.push(`회차 구성이 ${d.episodes.length}화입니다. 작품 설정의 ${d.episodeCount}화와 맞추세요(회차 수를 바꾸거나 회차를 더하고 빼세요).`);
+      d.episodes.forEach((e, i) => {
+        if (!e.title.trim() || !e.summary.trim()) out.push(`${i + 1}화의 제목과 줄거리를 적으세요.`);
+      });
+      break;
+    case "characters": {
+      const named = d.characters.filter((c) => c.name.trim());
+      if (!named.length) out.push("인물을 한 명 이상 만드세요.");
+      if (!named.some((c) => c.role === "lead")) out.push("주인공이 한 명은 있어야 합니다.");
+      const names = named.map((c) => c.name.trim());
+      const dup = names.find((n, i) => names.indexOf(n) !== i);
+      if (dup) out.push(`이름이 겹칩니다: ${dup}. 이름은 대본과 그림에서 인물을 가리는 열쇠입니다.`);
+      named.forEach((c) => {
+        if (!c.appearance.trim()) out.push(`${c.name}: 외형을 적으세요(그림의 기준이 됩니다).`);
+      });
+      break;
+    }
+  }
+  const before = STAGES.slice(0, STAGES.indexOf(stage)).filter((k) => stageStatus(d, k) !== "approved");
+  if (before.length) out.push(`먼저 앞 단계를 승인하세요: ${before.map((k) => STAGE_LABEL[k]).join(", ")}.`);
+  return out;
+}
+
+function withProgress(d: SeriesData): SeriesData {
+  const lead = STAGES.findIndex((k) => stageStatus(d, k) !== "approved");
+  const approvedThrough = (lead < 0 ? STAGES.length : lead) - 1;
+  return { ...d, approvedThrough, currentStep: Math.min(STAGES.length - 1, approvedThrough + 1) };
+}
+
+export function approveStage(d: SeriesData, stage: Stage): SeriesData {
+  return withProgress({ ...d, approved: { ...d.approved, [stage]: basisOf(d, stage) } });
+}
+
+/**
+ * An edit to a stage: its own approval ends (it is being changed). Later stages keep theirs, and show
+ * "다시 확인 필요" when what they were built on is no longer the same.
+ */
+export function editStage(d: SeriesData, stage: Stage, fn: (d: SeriesData) => SeriesData): SeriesData {
+  const next = fn(d);
+  return withProgress(next.approved[stage] ? { ...next, approved: { ...next.approved, [stage]: "" } } : next);
+}
+
+export function readSeries(raw: unknown): { data: SeriesData; recovered: boolean } {
+  const r = SeriesSchema.safeParse(raw);
+  if (r.success) return { data: r.data, recovered: false };
+  return { data: createSeries("", "shorts"), recovered: true };
+}
+export const parseSeries = (raw: unknown) => readSeries(raw).data;
+
+/** Episode rows of the plan follow the episode count: kept from the front, blank ones added at the end. */
+export function fitEpisodes(d: SeriesData, count = d.episodeCount): EpisodePlan[] {
+  const out = d.episodes.slice(0, count);
+  while (out.length < count) out.push({ id: newId(), title: "", summary: "", hook: "", projectId: "" });
+  return out;
+}
+
+// ───────────────────────── Source (the uploaded scenario) ─────────────────────────
+
+export const SourceSchema = z.object({
+  schema: z.literal("source"),
+  title: s(200),
+  seriesId: s(64),
+  fileName: s(200),
+  text: z.string().max(MAX_SOURCE_CHARS).default(""),
+});
+export type SourceData = z.infer<typeof SourceSchema>;
+
+// ───────────────────────── Episode ─────────────────────────
+
+export const INT_EXT = ["INT", "EXT"] as const;
+export const TIMES = ["낮", "밤", "새벽", "해질녘"] as const;
+
+export const BlockSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["action", "dialogue"]),
+  /** dialogue: who speaks (a character's name, as in the series) */
+  character: s(60),
+  /** dialogue: how it is said — (속삭이며), (화면 밖에서) */
+  paren: s(120),
+  text: s(1200),
+});
+export type Block = z.infer<typeof BlockSchema>;
+
+export const SceneSchema = z.object({
+  id: z.string(),
+  intExt: z.enum(INT_EXT).default("INT"),
+  place: s(120),
+  time: s(20),
+  /** 씬 카드: what happens and what changes */
+  summary: s(1200),
+  /** planned length */
+  seconds: z.number().min(0).max(MAX_EPISODE_SECONDS).default(0),
+  blocks: z.array(BlockSchema).max(200).default([]),
+});
+export type Scene = z.infer<typeof SceneSchema>;
+
+export const EP_STAGES = ["scenes", "script"] as const;
+export type EpStage = (typeof EP_STAGES)[number];
+export const EP_STAGE_LABEL: Record<EpStage, string> = { scenes: "씬 구성", script: "대본" };
+
+export const EpisodeSchema = z.object({
+  schema: z.literal("episode"),
+  title: s(200),
+  currentStep: z.number().int().default(0),
+  approvedThrough: z.number().int().default(-1),
+  seriesId: z.string(),
+  number: z.number().int().min(1).max(MAX_EPISODES),
+  scenes: z.array(SceneSchema).max(80).default([]),
+  /** per stage: the fingerprint of the series plan (and, for the script, the scene cards) when it was approved */
+  approved: z.object({ scenes: s(40), script: s(40) }).default({ scenes: "", script: "" }),
+});
+export type EpisodeData = z.infer<typeof EpisodeSchema>;
+
+export function createEpisode(seriesId: string, number: number, title: string): EpisodeData {
+  return EpisodeSchema.parse({ schema: "episode", seriesId, number, title });
+}
+export function readEpisode(raw: unknown): { data: EpisodeData; recovered: boolean } {
+  const r = EpisodeSchema.safeParse(raw);
+  if (r.success) return { data: r.data, recovered: false };
+  const o = (raw ?? {}) as { seriesId?: unknown; number?: unknown };
+  return { data: createEpisode(typeof o.seriesId === "string" ? o.seriesId : "", typeof o.number === "number" ? o.number : 1, ""), recovered: true };
+}
+export const parseEpisode = (raw: unknown) => readEpisode(raw).data;
+
+/** The episode's title as the list and the header show it. */
+export const episodeTitle = (seriesTitle: string, number: number, title: string) => `${seriesTitle} · ${number}화${title.trim() ? ` ${title.trim()}` : ""}`;
+
+export const sceneHeading = (sc: Scene, i: number) => `S#${String(i + 1).padStart(2, "0")} ${sc.intExt}. ${sc.place.trim() || "장소 미정"}${sc.time.trim() ? ` - ${sc.time.trim()}` : ""}`;
+
+/**
+ * How long a scene's script plays, in seconds: a spoken line at about 5.5 Korean syllables a second with a breath
+ * after it, an action line at reading pace (what it describes takes about as long as it takes to say).
+ */
+export function blockSeconds(b: Block) {
+  // letters only: spaces and punctuation are not spoken
+  const n = b.text.replace(/[\s\p{P}\p{S}]+/gu, "").length;
+  if (!n) return 0;
+  return b.kind === "dialogue" ? n / 5.5 + 0.6 : n / 9 + 0.5;
+}
+export const sceneScriptSeconds = (sc: Scene) => sc.blocks.reduce((t, b) => t + blockSeconds(b), 0);
+export const episodeScriptSeconds = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sceneScriptSeconds(sc), 0);
+export const episodePlannedSeconds = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sc.seconds, 0);
+
+export function fmtSeconds(sec: number) {
+  const r = Math.round(sec);
+  return r < 60 ? `${r}초` : `${Math.floor(r / 60)}분${r % 60 ? ` ${r % 60}초` : ""}`;
+}
+
+export function epBasis(d: EpisodeData, stage: EpStage, seriesMark: string) {
+  return stage === "scenes" ? hash([seriesMark]) : hash([seriesMark, d.scenes.map((sc) => [sc.intExt, sc.place, sc.time, sc.summary, sc.seconds])]);
+}
+
+export function epStageStatus(d: EpisodeData, stage: EpStage, seriesMark: string): StageStatus {
+  const mark = d.approved[stage];
+  if (mark) return mark === epBasis(d, stage, seriesMark) ? "approved" : "recheck";
+  const started = stage === "scenes" ? d.scenes.length > 0 : d.scenes.some((sc) => sc.blocks.length > 0);
+  return started ? "draft" : "empty";
+}
+
+export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string, target: number, castNames: string[]): string[] {
+  const out: string[] = [];
+  if (stage === "scenes") {
+    if (!d.scenes.length) out.push("씬을 하나 이상 만드세요.");
+    d.scenes.forEach((sc, i) => {
+      if (!sc.place.trim()) out.push(`S#${i + 1}: 장소를 적으세요.`);
+      if (!sc.summary.trim()) out.push(`S#${i + 1}: 씬에서 일어나는 일을 적으세요.`);
+    });
+    const planned = episodePlannedSeconds(d);
+    if (d.scenes.length && target && Math.abs(planned - target) > target * 0.25)
+      out.push(`씬 길이의 합이 ${fmtSeconds(planned)}로, 회차 길이 ${fmtSeconds(target)}와 25% 넘게 차이 납니다.`);
+  } else {
+    if (epStageStatus(d, "scenes", seriesMark) !== "approved") out.push("먼저 씬 구성을 승인하세요.");
+    d.scenes.forEach((sc, i) => {
+      if (!sc.blocks.some((b) => b.text.trim())) out.push(`S#${i + 1}: 대본이 비어 있습니다.`);
+    });
+    const unknown = [...new Set(d.scenes.flatMap((sc) => sc.blocks.filter((b) => b.kind === "dialogue" && b.character.trim() && !castNames.includes(b.character.trim())).map((b) => b.character.trim())))];
+    if (unknown.length) out.push(`캐릭터에 없는 이름이 대사를 합니다: ${unknown.join(", ")}. 캐릭터 단계에 더하거나 이름을 맞추세요.`);
+    const sec = episodeScriptSeconds(d);
+    if (sec && target && Math.abs(sec - target) > target * 0.3) out.push(`대본의 예상 길이가 ${fmtSeconds(sec)}로, 회차 길이 ${fmtSeconds(target)}와 30% 넘게 차이 납니다.`);
+  }
+  return out;
+}
+
+function epProgress(d: EpisodeData): EpisodeData {
+  const through = d.approved.scenes ? (d.approved.script ? 1 : 0) : -1;
+  return { ...d, approvedThrough: through, currentStep: Math.min(1, through + 1) };
+}
+export function approveEpStage(d: EpisodeData, stage: EpStage, seriesMark: string): EpisodeData {
+  return epProgress({ ...d, approved: { ...d.approved, [stage]: epBasis(d, stage, seriesMark) } });
+}
+export function editEpStage(d: EpisodeData, stage: EpStage, fn: (d: EpisodeData) => EpisodeData): EpisodeData {
+  const next = fn(d);
+  return epProgress(next.approved[stage] ? { ...next, approved: { ...next.approved, [stage]: "" } } : next);
+}
+
+/** Which kind of document a stored row is (older rows, the scene-acting ones, have no `schema`). */
+export function docKind(raw: unknown): "series" | "episode" | "source" | "scene" {
+  const k = (raw as { schema?: unknown } | null)?.schema;
+  return k === "series" || k === "episode" || k === "source" ? k : "scene";
+}

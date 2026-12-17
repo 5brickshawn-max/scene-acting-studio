@@ -1,0 +1,133 @@
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { writeFileSync } from "node:fs";
+import type { ReactNode } from "react";
+import { PlanProvider, type PlanCtx } from "@/app/projects/[id]/series/shared";
+import { CharactersStage, IdeaStage, LoglineStage, PlanStage, WorldStage, type SeriesDoc } from "@/app/projects/[id]/series/stages";
+import { STAGES, approveStage, createSeries, editStage, type SeriesData } from "@/lib/series/model";
+import { applySeriesJob } from "@/lib/series/jobs";
+import type { Jobs } from "@/app/projects/[id]/use-jobs";
+import { EpisodeEditor } from "@/app/projects/[id]/series/episode-editor";
+import { SeriesEditor } from "@/app/projects/[id]/series/series-editor";
+import { approveEpStage, createEpisode, seriesBasis } from "@/lib/series/model";
+import { applyEpisodeJob } from "@/lib/series/jobs";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, refresh: () => {} }) }));
+
+/** Render a stage with an in-memory document (no Supabase). */
+function render(data: SeriesData, node: (doc: SeriesDoc) => ReactNode, canEdit = true): string {
+  const doc = { data, version: 3, status: "saved", edit: () => {}, flush: async () => true, commit: async () => 4 } as unknown as SeriesDoc;
+  const jobs = { jobs: [], requestPlan: async () => null, markApplied: async () => {}, requestError: null } as unknown as Jobs;
+  const ctx: PlanCtx = { projectId: "p", workspaceId: "w", canEdit, jobs, ask: async () => null };
+  const html = renderToStaticMarkup(<PlanProvider value={ctx}>{node(doc)}</PlanProvider>);
+  if (process.env.UI_OUT) writeFileSync(`${process.env.UI_OUT}/${expect.getState().currentTestName?.replace(/[^a-z0-9가-힣]+/gi, "_").slice(-40)}.html`, html);
+  return html;
+}
+
+function work(): SeriesData {
+  let d = createSeries("하나와 몰리", "series", { episodeCount: 2, episodeSeconds: 420 });
+  d = applySeriesJob(d, "sx_ideas", { ideas: [{ title: "캠핑 소동", pitch: "겁 많은 아빠가 숲에서 길을 잃은 딸을 찾는다.", hook: "애벌레에 비명을 지르는 아빠", target: "4~7세와 부모", tags: ["가족", "모험"] }, { title: "유리섬의 비밀", pitch: "유리 공방의 양말 요정.", hook: "깨진 유리가 노래한다", target: "프리스쿨", tags: ["판타지"] }] });
+  d = editStage(d, "idea", (x) => ({ ...x, ideaId: x.ideas[0].id, source: { projectId: "src", fileName: "20화_캠핑소동.pdf", chars: 17635 } }));
+  d = applySeriesJob(d, "sx_loglines", { loglines: [{ text: "겁 많은 아빠가 딸을 구하러 폭우 치는 숲에 들어간다.", protagonist: "아빠", goal: "딸을 찾는다", obstacle: "벌레와 뱀", stakes: "딸의 믿음" }] });
+  d = editStage(d, "logline", (x) => ({ ...x, loglineId: x.loglines[0].id }));
+  d = applySeriesJob(d, "sx_world", { world: { summary: "유리 공예의 섬", era: "현대", place: "무라노 섬", language: "한국어", life: "", look: "파스텔 집", rules: ["몰리는 양말이다"], taboos: ["욕설", "휴대폰 통화"], tone: "포근함" } });
+  d = applySeriesJob(d, "sx_plan", { synopsis: "캠핑을 간 가족이 숲에서 소동을 겪는다.", episodes: [{ title: "캠핑 소동", summary: "숲에서 길을 잃는다.", hook: "비명" }, { title: "돌아오는 길", summary: "아빠가 업고 돌아온다.", hook: "슈퍼 영웅" }] });
+  return applySeriesJob(d, "sx_characters", { characters: [{ name: "하나", role: "lead", intro: "여섯 살", personality: "씩씩함", want: "모험", appearance: "단발머리", costume: "노란 우비", voice: "또랑또랑" }] });
+}
+const go = () => {};
+
+describe("series stage screens", () => {
+  it("idea: settings, the scenario card, idea cards with the adopted one", () => {
+    const html = render(work(), (doc) => <IdeaStage doc={doc} go={go} />);
+    expect(html).toContain("1. 아이디어");
+    expect(html).toContain("OTT·TV 시리즈 (가로 16:9)");
+    expect(html).toContain("전체 분량 약 14분");
+    expect(html).toContain("20화_캠핑소동.pdf");
+    expect(html).toContain("원고를 읽어 기획 채우기");
+    expect(html).toContain("아이디어 3개 만들기");
+    expect(html.match(/채택됨/g)).toHaveLength(1);
+    expect(html).toContain("이 아이디어 채택");
+    expect(html).toContain("승인하고 다음: 로그라인 →");
+    const blank = render(createSeries("새", "shorts"), (doc) => <IdeaStage doc={doc} go={go} />);
+    expect(blank).toContain("파일 올리기 (PDF · DOCX · TXT)");
+    expect(blank).toContain("아이디어를 하나 채택하세요.");
+    expect(blank).toContain("위 항목을 채우면 승인할 수 있습니다.");
+  });
+
+  it("logline, world, plan and characters show their drafts and what keeps them from approval", () => {
+    const d = work();
+    const logline = render(d, (doc) => <LoglineStage doc={doc} go={go} />);
+    expect(logline).toContain("채택한 아이디어 · 캠핑 소동");
+    expect(logline).toContain("/120자");
+    expect(logline).toContain("먼저 앞 단계를 승인하세요: 아이디어.");
+    const world = render(d, (doc) => <WorldStage doc={doc} go={go} />);
+    expect(world).toContain("세계관·배경 다시 만들기");
+    expect(world).toContain("몰리는 양말이다");
+    expect(world).toContain("지우기: 휴대폰 통화");
+    const plan = render({ ...d, episodeCount: 3 }, (doc) => <PlanStage doc={doc} go={go} />);
+    expect(plan).toContain("2화 / 설정 3화");
+    expect(plan).toContain("빈 회차를 더해 3화로");
+    expect(plan).toContain("작품 설정을 2화로");
+    const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} />);
+    expect(cast).toContain("캐릭터 다시 만들기");
+    expect(cast).toContain("+ 인물 더하기");
+    expect(cast).toContain("승인하고 다음: 회차 작업 →");
+  });
+
+  it("an approved stage offers the next one; one approved before an earlier change asks for another look; reviewers only read", () => {
+    let d = STAGES.reduce((x, s) => approveStage(x, s), work());
+    const ok = render(d, (doc) => <WorldStage doc={doc} go={go} />);
+    expect(ok).toContain("승인 취소");
+    expect(ok).toContain("다음: 시놉시스·회차 구성 →");
+    d = editStage(d, "logline", (x) => ({ ...x, loglines: x.loglines.map((l) => ({ ...l, goal: "딸과 몰리를 찾는다" })) }));
+    const again = render(d, (doc) => <WorldStage doc={doc} go={go} />);
+    expect(again).toContain("다시 확인 필요");
+    expect(again).toContain("이 단계를 승인한 뒤에 앞 단계의 내용이 바뀌었습니다.");
+    const reviewer = render(work(), (doc) => <IdeaStage doc={doc} go={go} />, false);
+    expect(reviewer).not.toContain("이 아이디어 채택");
+    expect(reviewer).not.toContain("직접 쓰기");
+  });
+});
+
+describe("series and episode editors", () => {
+  const base = { projectId: "p", workspaceId: "w", userId: "u", canEdit: true, recovered: false, initialVersion: 2, initialJobs: [], members: [] as [string, string][] };
+  const out = (name: string, html: string) => {
+    if (process.env.UI_OUT) writeFileSync(`${process.env.UI_OUT}/${name}.html`, html);
+    return html;
+  };
+
+  it("the series editor lists the stages with their status and opens on the first one not approved", () => {
+    const d = approveStage(work(), "idea");
+    const html = out("series", renderToStaticMarkup(<SeriesEditor {...base} initialData={d} episodeRows={[]} />));
+    expect(html).toContain("← 작품 목록");
+    expect(html).toContain("OTT·TV 시리즈 (가로 16:9) · 2화 × 7분");
+    expect(html).toContain("씬 구성·대본 (2화)");
+    expect(html).toContain("2. 로그라인");
+    expect(html).toContain("로그라인 3개 만들기");
+    const done = STAGES.reduce((x, s) => approveStage(x, s), work());
+    const eps = renderToStaticMarkup(<SeriesEditor {...base} initialData={{ ...done, episodes: done.episodes.map((e, i) => (i ? e : { ...e, projectId: "ep1" })) }} episodeRows={[{ projectId: "ep1", currentStep: 1, approvedThrough: 0, updatedAt: "" }]} />);
+    expect(eps).toContain("회차 작업 — 씬 구성·대본");
+    expect(eps).toContain("대본 작업 중");
+    expect(eps).toContain("시작하기");
+  });
+
+  it("the episode editor shows the episode's plan, scene cards, and the script with its estimated length", () => {
+    const series = STAGES.reduce((x, s) => approveStage(x, s), work());
+    const mark = seriesBasis(series);
+    let ep = applyEpisodeJob(createEpisode("s", 1, "캠핑 소동"), "ep_scenes", { scenes: [{ intExt: "EXT", place: "캠핑장", time: "낮", summary: "텐트를 친다.", seconds: 200 }, { intExt: "EXT", place: "숲", time: "해질녘", summary: "길을 잃는다.", seconds: 220 }] });
+    const cards = out("episode-scenes", renderToStaticMarkup(<EpisodeEditor {...base} initialData={ep} seriesId="s" series={series} number={1} />));
+    expect(cards).toContain("하나와 몰리 · 1화 캠핑 소동");
+    expect(cards).toContain("이 회차의 줄거리");
+    expect(cards).toContain("씬 구성 다시 만들기");
+    expect(cards).toContain("7분</strong> / 회차 길이 7분");
+    expect(cards).toContain("승인하고 다음: 대본 →");
+    ep = approveEpStage(ep, "scenes", mark);
+    ep = applyEpisodeJob(ep, "ep_script", { scenes: [{ scene: 1, blocks: [{ kind: "action", character: "", paren: "", text: "아빠가 망치질을 한다." }, { kind: "dialogue", character: "하나", paren: "신나서", text: "아빠, 벌레!" }, { kind: "dialogue", character: "할아버지", paren: "", text: "허허." }] }] });
+    const script = out("episode-script", renderToStaticMarkup(<EpisodeEditor {...base} initialData={ep} seriesId="s" series={series} number={1} />));
+    expect(script).toContain("S#01 EXT. 캠핑장 - 낮");
+    expect(script).toContain("빈 씬 1개 대본 쓰기");
+    expect(script).toContain("대본 내려받기 (TXT)");
+    expect(script).toContain("이 씬 다시 쓰기");
+    expect(script).toContain("캐릭터에 없는 이름이 대사를 합니다: 할아버지");
+  });
+});

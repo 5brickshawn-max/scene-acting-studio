@@ -127,7 +127,7 @@ async function expressionImages(data: ProjectData): Promise<Content> {
   return out;
 }
 
-async function callClaude<S extends z.ZodType>(
+export async function callClaude<S extends z.ZodType>(
   schema: S,
   system: string,
   messages: Anthropic.Beta.BetaMessageParam[],

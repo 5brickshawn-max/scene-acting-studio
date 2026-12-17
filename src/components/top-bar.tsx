@@ -14,7 +14,7 @@ export function TopBar({ ctx, children }: { ctx: Ctx; children?: React.ReactNode
         </Link>
         <div className="flex-1 min-w-0 flex items-center gap-3">{children}</div>
         <nav className="flex items-center gap-1 text-sm">
-          <Link href="/projects" className="btn btn-ghost btn-sm">작업</Link>
+          <Link href="/projects" className="btn btn-ghost btn-sm">작품</Link>
           <Link href="/team" className="btn btn-ghost btn-sm">팀·사용량</Link>
         </nav>
         <details className="relative">

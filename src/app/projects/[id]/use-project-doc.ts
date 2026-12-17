@@ -6,18 +6,18 @@ import { parseProjectData, reopenFrom, type ProjectData, type StepIndex } from "
 export type SaveStatus = "saved" | "dirty" | "saving" | "conflict" | "error";
 type VersionKind = "save" | "approve" | "unapprove" | "ai_apply" | "restore";
 
-type Draft = { baseVersion: number; data: ProjectData; at: string };
+type Draft<T = ProjectData> = { baseVersion: number; data: T; at: string };
 const draftKey = (id: string) => `fas:draft:${id}`;
 
-function readDraft(id: string): Draft | null {
+function readDraft<T>(id: string): Draft<T> | null {
   try {
     const raw = localStorage.getItem(draftKey(id));
-    return raw ? (JSON.parse(raw) as Draft) : null;
+    return raw ? (JSON.parse(raw) as Draft<T>) : null;
   } catch {
     return null;
   }
 }
-function writeDraft(id: string, d: Draft | null) {
+function writeDraft<T>(id: string, d: Draft<T> | null) {
   try {
     if (d) localStorage.setItem(draftKey(id), JSON.stringify(d));
     else localStorage.removeItem(draftKey(id));
@@ -32,13 +32,16 @@ function writeDraft(id: string, d: Draft | null) {
  * - Autosave runs 1.5s after the last edit with optimistic concurrency.
  * - On conflict nothing is duplicated: the user picks "load latest" or "save mine as newest".
  */
-export function useProjectDoc(
+export function useDoc<T, S = number>(
   projectId: string,
-  initial: { data: ProjectData; version: number },
+  initial: { data: T; version: number },
   readOnly: boolean,
   /** the stored data could not be read: nothing is saved automatically until the team restores a version */
-  hold = false,
+  hold: boolean,
+  /** how this kind of document is read back from storage, and what an edit to one of its steps re-opens */
+  ops: { parse: (raw: unknown) => T; reopen: (d: T, step: S) => T },
 ) {
+  const opsRef = useRef(ops);
   const holdRef = useRef(hold);
   const [held, setHeld] = useState(hold);
   const [data, setData] = useState(initial.data);
@@ -46,7 +49,7 @@ export function useProjectDoc(
   const [status, setStatus] = useState<SaveStatus>("saved");
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ latestVersion: number } | null>(null);
-  const [pendingDraft, setPendingDraft] = useState<Draft | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<Draft<T> | null>(null);
 
   const dataRef = useRef(data);
   const versionRef = useRef(version);
@@ -60,14 +63,14 @@ export function useProjectDoc(
 
   // Offer to restore an unsaved local draft from a previous session.
   useEffect(() => {
-    const d = readDraft(projectId);
+    const d = readDraft<T>(projectId);
     if (d && JSON.stringify(d.data) !== JSON.stringify(initial.data)) setPendingDraft(d);
     else writeDraft(projectId, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
   const save = useCallback(
-    async (kind: VersionKind = "save", note: string | null = null, override?: ProjectData): Promise<number | false> => {
+    async (kind: VersionKind = "save", note: string | null = null, override?: T): Promise<number | false> => {
       if (readOnly) return false;
       // one save at a time: wait until no save is running (another caller may start one while we wait),
       // so each save sends the version the previous one produced
@@ -126,10 +129,10 @@ export function useProjectDoc(
 
   /** Edit data belonging to `step`. Editing an approved step re-opens it (and later steps). */
   const edit = useCallback(
-    (step: StepIndex, fn: (d: ProjectData) => ProjectData) => {
+    (step: S, fn: (d: T) => T) => {
       if (readOnly) return;
       // computed outside the state updater: several edits in one tick (and a flush right after) see each other
-      const next = reopenFrom(fn(dataRef.current), step);
+      const next = opsRef.current.reopen(fn(dataRef.current), step);
       dataRef.current = next;
       setData(next);
       // the local draft (the whole document) is written at most every 400 ms, not on every key
@@ -146,7 +149,7 @@ export function useProjectDoc(
 
   /** Replace the whole document and save it immediately as a new version. */
   const commit = useCallback(
-    async (next: ProjectData, kind: VersionKind, note: string | null) => {
+    async (next: T, kind: VersionKind, note: string | null) => {
       // an explicit save (restoring a version) ends the hold
       const v = await save(kind, note, next);
       if (v && holdRef.current) {
@@ -180,7 +183,7 @@ export function useProjectDoc(
           .single();
         // keep mine in the single draft slot so it can still be recovered
         writeDraft(projectId, { baseVersion: versionRef.current, data: dataRef.current, at: new Date().toISOString() });
-        const latestData = parseProjectData(v?.data);
+        const latestData = opsRef.current.parse(v?.data);
         dataRef.current = latestData;
         versionRef.current = latest;
         setData(latestData);
@@ -230,4 +233,11 @@ export function useProjectDoc(
   );
 }
 
+const SCENE_OPS = { parse: parseProjectData, reopen: reopenFrom };
+/** The scene tool's document (the original editor). */
+export function useProjectDoc(projectId: string, initial: { data: ProjectData; version: number }, readOnly: boolean, hold = false) {
+  return useDoc<ProjectData, StepIndex>(projectId, initial, readOnly, hold, SCENE_OPS);
+}
+
 export type ProjectDoc = ReturnType<typeof useProjectDoc>;
+export type Doc<T, S = number> = ReturnType<typeof useDoc<T, S>>;

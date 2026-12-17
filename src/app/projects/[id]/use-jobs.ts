@@ -9,6 +9,7 @@ const COLS = "id, kind, step, status, input, output, error, based_on_version, ap
 
 /** AI jobs for one project. Polls while anything is queued or running. */
 export function useJobs(projectId: string, initial: JobView[]) {
+  const projectRef = useRef(projectId);
   const [jobs, setJobs] = useState<JobView[]>(() => withTimeouts(initial));
   const [requestError, setRequestError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -72,6 +73,22 @@ export function useJobs(projectId: string, initial: JobView[]) {
     [projectId, refresh],
   );
 
+  /** A job of the series pipeline (lib/series/jobs.ts): its own route, its own input. */
+  const requestPlan = useCallback(
+    async (body: { kind: string } & Record<string, unknown>) => {
+      setRequestError(null);
+      const res = await fetch(`/api/projects/${projectRef.current}/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRequestError(out.error ?? "AI 요청에 실패했습니다.");
+        return null;
+      }
+      await refresh();
+      return out.jobId as string;
+    },
+    [refresh],
+  );
+
   const markApplied = useCallback(
     async (jobId: string, version: number) => {
       await supabaseBrowser().from("ai_jobs").update({ applied_version: version }).eq("id", jobId);
@@ -80,7 +97,7 @@ export function useJobs(projectId: string, initial: JobView[]) {
     [],
   );
 
-  return { jobs, request, refresh, markApplied, requestError, clearError: () => setRequestError(null) };
+  return { jobs, request, requestPlan, refresh, markApplied, requestError, clearError: () => setRequestError(null) };
 }
 
 export type Jobs = ReturnType<typeof useJobs>;

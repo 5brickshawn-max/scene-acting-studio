@@ -1,0 +1,265 @@
+/**
+ * AI jobs of the series pipeline: what each asks for (output schemas) and how its answer goes into the document.
+ * Pure — used by the server (running the job) and by the browser (applying the answer).
+ */
+import { z } from "zod";
+import {
+  CharacterSchema,
+  INT_EXT,
+  ROLES,
+  WorldSchema,
+  editEpStage,
+  editStage,
+  newId,
+  type Block,
+  type EpisodeData,
+  type SeriesData,
+} from "./model";
+
+export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters"] as const;
+export const EPISODE_JOBS = ["ep_scenes", "ep_script"] as const;
+export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
+export type PlanJob = (typeof PLAN_JOBS)[number];
+export const isPlanJob = (k: string): k is PlanJob => (PLAN_JOBS as readonly string[]).includes(k);
+
+export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
+  sx_ideas: "아이디어 만들기",
+  sx_scenario: "시나리오 읽기",
+  sx_loglines: "로그라인 만들기",
+  sx_world: "세계관·배경 만들기",
+  sx_plan: "시놉시스·회차 구성 만들기",
+  sx_characters: "캐릭터 만들기",
+  ep_scenes: "씬 구성 만들기",
+  ep_script: "대본 쓰기",
+};
+
+/** What a job's request carries besides its kind. */
+export const PlanInput = z.object({
+  /** a note from the team for this request (direction, what to change) */
+  instruction: z.string().max(2000).optional(),
+  /** sx_ideas, sx_loglines: how many candidates */
+  count: z.number().int().min(1).max(6).optional(),
+  /** ep_script: the scenes to write (ids), in order */
+  sceneIds: z.array(z.string().max(64)).max(40).optional(),
+});
+export type PlanInputT = z.infer<typeof PlanInput>;
+
+const IdeaOut = z.object({
+  title: z.string().describe("작품 제목 후보"),
+  pitch: z.string().describe("두세 문장: 누가, 어떤 상황에서, 무엇을 하려는 이야기인가"),
+  hook: z.string().describe("이 작품만의 한 방 — 첫 화 첫 장면에서 시청자를 잡는 것"),
+  target: z.string().describe("주 시청층과 그들이 보는 이유"),
+  tags: z.array(z.string()).describe("장르·분위기 태그 2~5개"),
+});
+const LoglineOut = z.object({
+  text: z.string().describe("로그라인 한 문장(120자 이내): 주인공이 무엇을 위해 무엇에 맞서고, 실패하면 무엇을 잃는가"),
+  protagonist: z.string().describe("주인공: 누구이고 어떤 결핍이 있는가"),
+  goal: z.string().describe("목표: 이야기 내내 원하는 것"),
+  obstacle: z.string().describe("장애물: 가로막는 사람·상황·자기 자신"),
+  stakes: z.string().describe("대가: 실패하면 잃는 것"),
+});
+const WorldOut = z.object({
+  summary: z.string().describe("한 문단: 이 세계가 어떤 곳이고 이야기에 어떤 압력을 주는가"),
+  era: z.string().describe("시대 (예: 현대, 1990년대, 가상의 중세풍 왕국)"),
+  place: z.string().describe("주 무대가 되는 나라·지역·장소"),
+  language: z.string().describe("대사 언어"),
+  life: z.string().describe("사회·생활 모습과 기술(또는 마법) 수준"),
+  look: z.string().describe("그림에 들어갈 모습: 의상·머리, 건축·거리, 소품·탈것"),
+  rules: z.array(z.string()).describe("이 세계의 규칙 2~6개 (판타지 요소의 한계, 이야기가 지키는 약속)"),
+  taboos: z.array(z.string()).describe("나오면 안 되는 것 (시대착오, 시청 연령에 맞지 않는 것)"),
+  tone: z.string().describe("작품의 톤과 분위기, 유머의 종류"),
+});
+const CharacterOut = z.object({
+  name: z.string().describe("이름 (대본과 그림에서 인물을 가리는 열쇠 — 서로 겹치지 않게)"),
+  role: z.enum(ROLES).describe("lead 주인공 · support 조연 · minor 단역"),
+  intro: z.string().describe("나이·직업·한 줄 소개"),
+  personality: z.string().describe("성격과 행동 습관 — 장면에서 보이는 것으로"),
+  want: z.string().describe("원하는 것과 두려워하는 것"),
+  appearance: z.string().describe("외형: 체형·얼굴·머리·피부 — 그림으로 그릴 수 있게 구체적으로"),
+  costume: z.string().describe("기본 의상과 늘 지니는 것"),
+  voice: z.string().describe("목소리와 말투"),
+});
+const EpisodeOut = z.object({
+  title: z.string().describe("회차 제목"),
+  summary: z.string().describe("이 회차의 줄거리 3~5문장: 시작 상황 → 사건 → 끝 상태"),
+  hook: z.string().describe("첫 장면의 훅과, 다음 화를 보게 하는 끝 장면"),
+});
+
+export const PLAN_OUT = {
+  sx_ideas: z.object({ ideas: z.array(IdeaOut) }),
+  sx_scenario: z.object({
+    idea: IdeaOut,
+    logline: LoglineOut,
+    world: WorldOut,
+    synopsis: z.string().describe("시나리오 전체의 시놉시스 (기승전결, 6~12문장)"),
+    characters: z.array(CharacterOut).describe("시나리오에 나오는 인물 전부 (단역 포함). 시나리오에 없는 설정은 지어내지 말고 비워 둠"),
+    genre: z.string(),
+    audience: z.string(),
+  }),
+  sx_loglines: z.object({ loglines: z.array(LoglineOut) }),
+  sx_world: z.object({ world: WorldOut }),
+  sx_plan: z.object({
+    synopsis: z.string().describe("작품 전체의 시놉시스 (기승전결, 6~12문장)"),
+    episodes: z.array(EpisodeOut).describe("회차 순서대로, 요청한 회차 수만큼"),
+  }),
+  sx_characters: z.object({ characters: z.array(CharacterOut) }),
+  ep_scenes: z.object({
+    scenes: z.array(
+      z.object({
+        intExt: z.enum(INT_EXT).describe("INT 실내 · EXT 실외"),
+        place: z.string().describe("장소 이름 (같은 장소는 회차 안에서 같은 이름으로)"),
+        time: z.string().describe("낮 · 밤 · 새벽 · 해질녘 중 하나"),
+        summary: z.string().describe("씬 카드: 누가 무엇을 하고, 이 씬이 끝나면 무엇이 달라져 있는가 (2~4문장)"),
+        seconds: z.number().describe("이 씬의 길이(초)"),
+      }),
+    ),
+  }),
+  ep_script: z.object({
+    scenes: z.array(
+      z.object({
+        scene: z.number().int().describe("씬 번호 (요청에 적힌 번호 그대로)"),
+        blocks: z.array(
+          z.object({
+            kind: z.enum(["action", "dialogue"]).describe("action 지문 · dialogue 대사"),
+            character: z.string().describe("대사: 말하는 인물의 이름 (캐릭터 목록의 이름 그대로). 지문은 빈 문자열"),
+            paren: z.string().describe("대사: 말하는 방식이 필요할 때만 (예: 속삭이며, 화면 밖에서). 없으면 빈 문자열"),
+            text: z.string().describe("지문: 화면에 보이는 행동·상황 한두 문장 / 대사: 실제로 말하는 말"),
+          }),
+        ),
+      }),
+    ),
+  }),
+} satisfies Record<PlanJob, z.ZodType>;
+export type PlanOut<K extends PlanJob> = z.infer<(typeof PLAN_OUT)[K]>;
+
+const clip = (v: string, max: number) => v.trim().slice(0, max);
+const idea = (o: z.infer<typeof IdeaOut>) => ({ id: newId(), title: clip(o.title, 200), pitch: clip(o.pitch, 1200), hook: clip(o.hook, 600), target: clip(o.target, 300), tags: o.tags.slice(0, 8).map((t) => clip(t, 40)) });
+const logline = (o: z.infer<typeof LoglineOut>) => ({ id: newId(), text: clip(o.text, 400), protagonist: clip(o.protagonist, 300), goal: clip(o.goal, 300), obstacle: clip(o.obstacle, 300), stakes: clip(o.stakes, 300) });
+const world = (o: z.infer<typeof WorldOut>) =>
+  WorldSchema.parse({
+    summary: clip(o.summary, 2000),
+    era: clip(o.era, 300),
+    place: clip(o.place, 300),
+    language: clip(o.language, 60),
+    life: clip(o.life, 1200),
+    look: clip(o.look, 1200),
+    rules: o.rules.slice(0, 12).map((r) => clip(r, 300)),
+    taboos: o.taboos.slice(0, 16).map((r) => clip(r, 120)),
+    tone: clip(o.tone, 600),
+  });
+const character = (o: z.infer<typeof CharacterOut>) =>
+  CharacterSchema.parse({
+    id: newId(),
+    name: clip(o.name, 60),
+    role: o.role,
+    intro: clip(o.intro, 300),
+    personality: clip(o.personality, 800),
+    want: clip(o.want, 600),
+    appearance: clip(o.appearance, 800),
+    costume: clip(o.costume, 600),
+    voice: clip(o.voice, 600),
+  });
+
+/**
+ * A series job's answer goes into the current document. Candidates (ideas, loglines) are added to the ones already
+ * there; a stage that is one thing (world, plan, characters) is replaced — the editor asks before sending such a
+ * request when the stage already has content, and the earlier content stays in the version history.
+ */
+export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown): SeriesData {
+  switch (kind) {
+    case "sx_ideas": {
+      const o = PLAN_OUT.sx_ideas.parse(output);
+      // adding candidates does not change what was adopted, so the stage keeps its approval
+      return { ...d, ideas: [...o.ideas.map(idea), ...d.ideas].slice(0, 40) };
+    }
+    case "sx_loglines": {
+      const o = PLAN_OUT.sx_loglines.parse(output);
+      return { ...d, loglines: [...o.loglines.map(logline), ...d.loglines].slice(0, 24) };
+    }
+    case "sx_scenario": {
+      const o = PLAN_OUT.sx_scenario.parse(output);
+      const i = idea(o.idea);
+      const l = logline(o.logline);
+      let next: SeriesData = { ...d, genre: d.genre || clip(o.genre, 200), audience: d.audience || clip(o.audience, 200) };
+      next = editStage(next, "idea", (x) => ({ ...x, ideas: [i, ...x.ideas].slice(0, 40), ideaId: i.id }));
+      next = editStage(next, "logline", (x) => ({ ...x, loglines: [l, ...x.loglines].slice(0, 24), loglineId: l.id }));
+      next = editStage(next, "world", (x) => ({ ...x, world: world(o.world) }));
+      next = editStage(next, "plan", (x) => ({ ...x, synopsis: clip(o.synopsis, 6000) }));
+      return editStage(next, "characters", (x) => ({ ...x, characters: o.characters.slice(0, 40).map(character) }));
+    }
+    case "sx_world": {
+      const o = PLAN_OUT.sx_world.parse(output);
+      return editStage(d, "world", (x) => ({ ...x, world: world(o.world) }));
+    }
+    case "sx_plan": {
+      const o = PLAN_OUT.sx_plan.parse(output);
+      return editStage(d, "plan", (x) => ({
+        ...x,
+        synopsis: clip(o.synopsis, 6000),
+        // an episode already opened keeps its document
+        episodes: o.episodes.slice(0, x.episodeCount).map((e, n) => ({ id: x.episodes[n]?.id ?? newId(), title: clip(e.title, 200), summary: clip(e.summary, 1500), hook: clip(e.hook, 600), projectId: x.episodes[n]?.projectId ?? "" })),
+      }));
+    }
+    case "sx_characters": {
+      const o = PLAN_OUT.sx_characters.parse(output);
+      return editStage(d, "characters", (x) => ({ ...x, characters: o.characters.slice(0, 40).map(character) }));
+    }
+    default:
+      return d;
+  }
+}
+
+export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT = {}): EpisodeData {
+  if (kind === "ep_scenes") {
+    const o = PLAN_OUT.ep_scenes.parse(output);
+    return editEpStage(d, "scenes", (x) => ({
+      ...x,
+      scenes: o.scenes.slice(0, 80).map((sc) => ({
+        id: newId(),
+        intExt: sc.intExt,
+        place: clip(sc.place, 120),
+        time: clip(sc.time, 20),
+        summary: clip(sc.summary, 1200),
+        seconds: Math.max(0, Math.round(sc.seconds)),
+        blocks: [],
+      })),
+    }));
+  }
+  if (kind === "ep_script") {
+    const o = PLAN_OUT.ep_script.parse(output);
+    // the request named its scenes by id; the answer numbers them as the request listed them (1-based position in the episode)
+    const asked = new Set(input.sceneIds ?? d.scenes.map((sc) => sc.id));
+    const byNumber = new Map(o.scenes.map((sc) => [sc.scene, sc.blocks]));
+    return editEpStage(d, "script", (x) => ({
+      ...x,
+      scenes: x.scenes.map((sc, i) => {
+        const blocks = byNumber.get(i + 1);
+        if (!blocks || !asked.has(sc.id)) return sc;
+        return {
+          ...sc,
+          blocks: blocks
+            .filter((b) => b.text.trim())
+            .slice(0, 200)
+            .map((b): Block => ({ id: newId(), kind: b.kind, character: b.kind === "dialogue" ? clip(b.character, 60) : "", paren: b.kind === "dialogue" ? clip(b.paren.replace(/^\(|\)$/g, ""), 120) : "", text: clip(b.text, 1200) })),
+        };
+      }),
+    }));
+  }
+  return d;
+}
+
+/**
+ * Scenes to write in one request: as many as fit about three minutes of screen time (one request has to finish
+ * inside the server's time limit), at least one. `ids` are the scenes still without a script, in order.
+ */
+export function nextScriptBatch(d: EpisodeData, ids?: string[]): string[] {
+  const todo = d.scenes.filter((sc) => (ids ? ids.includes(sc.id) : !sc.blocks.length));
+  const out: string[] = [];
+  let sec = 0;
+  for (const sc of todo) {
+    if (out.length && (sec + sc.seconds > 180 || out.length >= 6)) break;
+    out.push(sc.id);
+    sec += sc.seconds;
+  }
+  return out;
+}

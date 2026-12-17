@@ -19,6 +19,27 @@ const fmt = new Intl.DateTimeFormat("ko-KR", { dateStyle: "short", timeStyle: "s
  * and no duplicate project is created. */
 export function VersionHistory({ onClose, members }: { onClose: () => void; members: Map<string, string> }) {
   const { projectId, doc, canEdit, userId } = useEditor();
+  return <VersionHistoryView onClose={onClose} members={members} projectId={projectId} doc={doc} canEdit={canEdit} userId={userId} parse={parseProjectData} />;
+}
+
+/** The same history for any kind of document (the series and episode editors pass their own reader). */
+export function VersionHistoryView<T>({
+  onClose,
+  members,
+  projectId,
+  doc,
+  canEdit,
+  userId,
+  parse,
+}: {
+  onClose: () => void;
+  members: Map<string, string>;
+  projectId: string;
+  doc: { version: number; flush: () => Promise<unknown>; commit: (next: T, kind: "restore", note: string | null) => Promise<unknown> };
+  canEdit: boolean;
+  userId: string;
+  parse: (raw: unknown) => T;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<VersionView[] | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -40,7 +61,7 @@ export function VersionHistory({ onClose, members }: { onClose: () => void; memb
     setBusy(v);
     await doc.flush();
     const { data } = await supabaseBrowser().from("project_versions").select("data").eq("project_id", projectId).eq("version", v).single();
-    await doc.commit(parseProjectData(data?.data), "restore", `v${v}에서 되돌림`);
+    await doc.commit(parse(data?.data), "restore", `v${v}에서 되돌림`);
     setBusy(null);
     ref.current?.close();
   }

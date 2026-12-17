@@ -1,0 +1,240 @@
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { supabaseBrowser } from "@/lib/supabase/browser";
+import type { JobView } from "@/lib/types";
+import {
+  FORMAT_ASPECT,
+  FORMAT_LABEL,
+  STAGES,
+  STAGE_LABEL,
+  createEpisode,
+  editStage,
+  episodeTitle,
+  fmtSeconds,
+  parseSeries,
+  stageStatus,
+  type SeriesData,
+  type Stage,
+} from "@/lib/series/model";
+import { applySeriesJob, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
+import { useDoc } from "../use-project-doc";
+import { useJobs } from "../use-jobs";
+import { VersionHistoryView } from "../history";
+import { DocHeader, DocNotices } from "./doc-frame";
+import { PlanProvider, StatusPill, useAutoApply, usePlan, type PlanCtx } from "./shared";
+import { CharactersStage, IdeaStage, LoglineStage, PlanStage, WorldStage, type SeriesDoc } from "./stages";
+
+export type EpisodeRow = { projectId: string; currentStep: number; approvedThrough: number; updatedAt: string };
+
+const OPS = { parse: parseSeries, reopen: (d: SeriesData, stage: Stage) => editStage(d, stage, (x) => x) };
+type View = Stage | "episodes";
+
+export function SeriesEditor(props: {
+  projectId: string;
+  workspaceId: string;
+  userId: string;
+  canEdit: boolean;
+  initialData: SeriesData;
+  recovered: boolean;
+  initialVersion: number;
+  initialJobs: JobView[];
+  members: [string, string][];
+  /** the episode documents that exist, by project id */
+  episodeRows: EpisodeRow[];
+}) {
+  const doc = useDoc<SeriesData, Stage>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
+  const jobs = useJobs(props.projectId, props.initialJobs);
+  const [view, setView] = useState<View>(() => {
+    const first = STAGES.find((s) => stageStatus(props.initialData, s) !== "approved");
+    return first ?? "episodes";
+  });
+  const [showHistory, setShowHistory] = useState(false);
+  const members = useMemo(() => new Map(props.members), [props.members]);
+
+  const ask = useCallback<PlanCtx["ask"]>(
+    async (kind: PlanJob, input: PlanInputT = {}) => {
+      if (!(await doc.flush())) return null;
+      return jobs.requestPlan({ kind, ...input });
+    },
+    [doc, jobs],
+  );
+  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply: applySeriesJob });
+
+  const go = (v: View) => {
+    setView(v);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask]);
+  const d = doc.data;
+  const running = jobs.jobs.filter((j) => j.status === "queued" || j.status === "running").length;
+
+  return (
+    <PlanProvider value={ctx}>
+      <DocHeader
+        back={{ href: "/projects", label: "← 작품 목록" }}
+        title={d.title || "이름 없는 작품"}
+        sub={`${FORMAT_LABEL[d.format]} · ${d.episodeCount}화 × ${fmtSeconds(d.episodeSeconds)}`}
+        status={doc.status}
+        version={doc.version}
+        running={running}
+        readOnly={!props.canEdit}
+        onHistory={() => setShowHistory(true)}
+      />
+      <main className="mx-auto max-w-[1500px] px-4 sm:px-6 py-6 grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
+        <nav aria-label="단계" className="lg:sticky lg:top-[84px] space-y-4">
+          <div>
+            <div className="eyebrow mb-2">기획</div>
+            <ol className="space-y-1">
+              {STAGES.map((s, i) => (
+                <li key={s}>
+                  <button
+                    onClick={() => go(s)}
+                    aria-current={view === s ? "step" : undefined}
+                    className={`w-full text-left rounded-lg border px-3 py-2 flex items-center gap-2 text-[14px] font-semibold ${view === s ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
+                  >
+                    <span className="flex-1 truncate">
+                      {i + 1}. {STAGE_LABEL[s]}
+                    </span>
+                    <StatusPill status={stageStatus(d, s)} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div>
+            <div className="eyebrow mb-2">회차 작업</div>
+            <button
+              onClick={() => go("episodes")}
+              aria-current={view === "episodes" ? "step" : undefined}
+              className={`w-full text-left rounded-lg border px-3 py-2 text-[14px] font-semibold ${view === "episodes" ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
+            >
+              씬 구성·대본 ({d.episodes.length}화)
+            </button>
+          </div>
+          <p className="text-[13px] text-muted">
+            다음 업데이트: 스타일 · 캐릭터 그림 · 애셋 · 스토리보드 · 영상 · 편집
+          </p>
+        </nav>
+        <div className="min-w-0 space-y-4">
+          <DocNotices doc={doc} what="작품" />
+          <TitleField doc={doc} />
+          {view === "idea" && <IdeaStage doc={doc} go={go} />}
+          {view === "logline" && <LoglineStage doc={doc} go={go} />}
+          {view === "world" && <WorldStage doc={doc} go={go} />}
+          {view === "plan" && <PlanStage doc={doc} go={go} />}
+          {view === "characters" && <CharactersStage doc={doc} go={go} />}
+          {view === "episodes" && <EpisodesPanel doc={doc} rows={props.episodeRows} go={go} />}
+        </div>
+      </main>
+      {showHistory && <VersionHistoryView onClose={() => setShowHistory(false)} members={members} projectId={props.projectId} doc={doc} canEdit={props.canEdit} userId={props.userId} parse={parseSeries} />}
+    </PlanProvider>
+  );
+}
+
+function TitleField({ doc }: { doc: SeriesDoc }) {
+  const { canEdit } = usePlan();
+  const [v, setV] = useState(doc.data.title);
+  useEffect(() => setV(doc.data.title), [doc.data.title]);
+  return (
+    <label className="flex flex-wrap items-center gap-2">
+      <span className="text-sm font-semibold text-muted">작품 제목</span>
+      <input
+        className="input max-w-md"
+        value={v}
+        disabled={!canEdit}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => {
+          const t = v.trim();
+          // the title is not part of any stage: changing it re-opens nothing
+          if (t && t !== doc.data.title) void doc.commit({ ...doc.data, title: t }, "save", "제목 변경");
+          else setV(doc.data.title);
+        }}
+      />
+    </label>
+  );
+}
+
+const EP_STEP = ["씬 구성", "대본", "대본 승인됨"];
+
+function EpisodesPanel({ doc, rows, go }: { doc: SeriesDoc; rows: EpisodeRow[]; go: (v: View) => void }) {
+  const { canEdit, workspaceId, projectId } = usePlan();
+  const router = useRouter();
+  const d = doc.data;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const byId = new Map(rows.map((r) => [r.projectId, r]));
+  const open = STAGES.filter((s) => stageStatus(d, s) !== "approved");
+
+  /** An episode's document is made the first time the episode is opened, and the plan remembers it. */
+  async function openEpisode(id: string, number: number) {
+    const e = d.episodes.find((x) => x.id === id);
+    if (!e) return;
+    if (e.projectId) return router.push(`/projects/${e.projectId}`);
+    setBusy(id);
+    setError(null);
+    const name = episodeTitle(d.title, number, e.title);
+    const { data: epId, error } = await supabaseBrowser().rpc("create_project", { p_workspace_id: workspaceId, p_name: name, p_data: createEpisode(projectId, number, name) });
+    if (error || !epId) {
+      setBusy(null);
+      return setError("회차 문서를 만들지 못했습니다: " + (error?.message ?? ""));
+    }
+    // linking the document is bookkeeping, not a change of the plan: approvals stay
+    const v = await doc.commit({ ...doc.data, episodes: doc.data.episodes.map((x) => (x.id === id ? { ...x, projectId: epId as string } : x)) }, "save", `${number}화 문서 만들기`);
+    setBusy(null);
+    if (v) router.push(`/projects/${epId}`);
+  }
+
+  return (
+    <section className="space-y-4">
+      <h2 className="text-xl font-bold">회차 작업 — 씬 구성·대본</h2>
+      <p className="text-muted -mt-2">
+        회차마다 씬으로 나누고(씬 구성) 대본을 씁니다. 회차는 각자 저장되고 버전이 따로 쌓여, 여러 사람이 다른 회차를 동시에 작업할 수 있습니다. 화면비 {FORMAT_ASPECT[d.format]} · 회차당 {fmtSeconds(d.episodeSeconds)}.
+      </p>
+      {open.length > 0 && (
+        <p className="notice notice-warn">
+          아직 승인하지 않은 기획 단계가 있습니다: {open.map((s) => STAGE_LABEL[s]).join(", ")}. 회차를 먼저 써도 되지만, 기획이 바뀌면 회차에 ‘다시 확인 필요’가 표시됩니다.{" "}
+          <button className="underline" onClick={() => go(open[0])}>
+            {STAGE_LABEL[open[0]]} 단계로
+          </button>
+        </p>
+      )}
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      {d.episodes.length === 0 ? (
+        <div className="card p-8 text-center text-muted">
+          회차 구성이 아직 없습니다.{" "}
+          <button className="underline" onClick={() => go("plan")}>
+            시놉시스·회차 구성
+          </button>
+          에서 먼저 회차를 나누세요.
+        </div>
+      ) : (
+        <ol className="card divide-y divide-line">
+          {d.episodes.map((e, i) => {
+            const row = e.projectId ? byId.get(e.projectId) : undefined;
+            return (
+              <li key={e.id} className="p-4 flex flex-wrap items-center gap-4">
+                <span className="grid place-items-center size-10 rounded-full bg-[#26301f] text-white font-bold shrink-0">{i + 1}</span>
+                <div className="flex-1 min-w-[220px]">
+                  <div className="font-semibold">{e.title || `${i + 1}화`}</div>
+                  <div className="text-sm text-muted line-clamp-2">{e.summary || "줄거리가 비어 있습니다."}</div>
+                </div>
+                <span className={`pill ${row ? (row.approvedThrough >= 1 ? "pill-ok" : "pill-accent") : ""}`}>{row ? EP_STEP[Math.min(2, row.approvedThrough + 1)] + (row.approvedThrough >= 1 ? "" : " 작업 중") : "시작 전"}</span>
+                {e.projectId ? (
+                  <Link className="btn btn-sm btn-primary" href={`/projects/${e.projectId}`}>
+                    열기
+                  </Link>
+                ) : (
+                  <button className="btn btn-sm btn-primary" disabled={!canEdit || busy !== null} onClick={() => openEpisode(e.id, i + 1)}>
+                    {busy === e.id ? "만드는 중…" : "시작하기"}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
