@@ -59,7 +59,6 @@ export function EpisodeEditor(props: {
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
   const { series, number } = props;
-  const plan = series.episodes[number - 1];
   const mark = useMemo(() => seriesBasis(series), [series]);
   const cast = useMemo(() => series.characters.map((c) => c.name.trim()).filter(Boolean), [series]);
 
@@ -118,7 +117,7 @@ export function EpisodeEditor(props: {
     <PlanProvider value={ctx}>
       <DocHeader
         back={{ href: `/projects/${props.seriesId}`, label: "← 작품으로" }}
-        title={`${series.title || "작품"} · ${number || d.number}화 ${plan?.title ?? ""}`}
+        title={`${series.title || "작품"} · ${number || d.number}화`}
         sub={`회차 길이 ${fmtSeconds(series.episodeSeconds)} · 씬 ${d.scenes.length}개 · 대본 예상 ${fmtSeconds(episodeScriptSeconds(d))}`}
         status={doc.status}
         version={doc.version}
@@ -150,21 +149,14 @@ export function EpisodeEditor(props: {
             ))}
           </ol>
         </nav>
-        {plan && (
-          <div className="notice notice-info">
-            <strong>이 회차의 줄거리</strong>
-            <div>{plan.summary || "줄거리가 비어 있습니다 — 작품의 ‘시놉시스·회차 구성’에서 적으세요."}</div>
-            {plan.hook && <div className="mt-1">훅·끝: {plan.hook}</div>}
-          </div>
-        )}
         {view === "scenes" && (
           <StageShell {...shell("scenes")} next={{ label: "대본", go: () => go("script") }} help="회차를 씬으로 나눕니다. 씬은 장소나 시간이 바뀌는 곳에서 나뉘고, 씬 카드에는 누가 무엇을 하고 씬이 끝나면 무엇이 달라지는지를 적습니다.">
-            <ScenesStage doc={doc} target={series.episodeSeconds} />
+            <ScenesStage doc={doc} target={series.episodeSeconds} count={series.episodeCount} hasSource={Boolean(series.source.projectId)} />
           </StageShell>
         )}
         {view === "script" && (
           <StageShell {...shell("script")} help="씬마다 지문과 대사를 씁니다. 지문 한 블록이 대략 한 컷이 됩니다. 예상 길이는 대사 1초에 다섯 글자쯤으로 어림한 값입니다.">
-            <ScriptStage doc={doc} cast={cast} chain={chain} setChain={setChain} title={`${series.title} ${number || d.number}화 ${plan?.title ?? ""}`.trim()} />
+            <ScriptStage doc={doc} cast={cast} chain={chain} setChain={setChain} title={`${series.title} ${number || d.number}화`.trim()} />
           </StageShell>
         )}
       </main>
@@ -183,7 +175,7 @@ function move<T>(arr: T[], i: number, by: number): T[] {
 
 // ───────────────────────── 씬 구성 ─────────────────────────
 
-function ScenesStage({ doc, target }: { doc: EpDoc; target: number }) {
+function ScenesStage({ doc, target, count, hasSource }: { doc: EpDoc; target: number; count: number; hasSource: boolean }) {
   const { canEdit } = usePlan();
   const d = doc.data;
   const set = (fn: (x: EpisodeData) => EpisodeData) => doc.edit("scenes", fn);
@@ -192,6 +184,16 @@ function ScenesStage({ doc, target }: { doc: EpDoc; target: number }) {
   const written = d.scenes.some((sc) => sc.blocks.length);
   return (
     <>
+      <div className="card p-4">
+        <TextField
+          label="이 회차의 내용 (선택)"
+          rows={3}
+          value={d.brief}
+          onChange={(v) => set((x) => ({ ...x, brief: v }))}
+          placeholder="예: 캠핑장에 도착해 텐트를 치다 하나와 몰리가 토끼를 따라 숲으로 들어간다"
+          help={`비워 두면 AI가 시놉시스${hasSource ? "와 원고" : ""}를 ${count}화로 나눴을 때 이 회차가 맡을 부분을 씁니다.`}
+        />
+      </div>
       <div className="flex flex-wrap items-start gap-3">
         <AiButton
           kind="ep_scenes"

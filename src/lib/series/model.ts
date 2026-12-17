@@ -110,7 +110,7 @@ export const STAGE_LABEL: Record<Stage, string> = {
   idea: "아이디어",
   logline: "로그라인",
   world: "세계관·배경",
-  plan: "시놉시스·회차 구성",
+  plan: "시놉시스",
   characters: "캐릭터",
 };
 
@@ -169,13 +169,14 @@ function hash(v: unknown) {
 function stageContent(d: SeriesData, stage: Stage): unknown {
   switch (stage) {
     case "idea":
-      return [d.format, d.episodeCount, d.episodeSeconds, d.genre, d.audience, d.source.projectId, adoptedIdea(d)];
+      // how many episodes and how long is a setting, free to change at any time: no stage is built on it
+      return [d.format, d.genre, d.audience, d.source.projectId, adoptedIdea(d)];
     case "logline":
       return adoptedLogline(d);
     case "world":
       return d.world;
     case "plan":
-      return [d.synopsis, d.episodes.map((e) => [e.title, e.summary, e.hook])];
+      return d.synopsis;
     case "characters":
       return d.characters;
   }
@@ -203,7 +204,7 @@ export function stageFilled(d: SeriesData, stage: Stage): boolean {
     case "world":
       return Boolean(d.world.summary.trim() || d.world.era.trim() || d.world.place.trim());
     case "plan":
-      return Boolean(d.synopsis.trim()) && d.episodes.length > 0;
+      return Boolean(d.synopsis.trim());
     case "characters":
       return d.characters.some((c) => c.name.trim());
   }
@@ -216,8 +217,6 @@ function stageStarted(d: SeriesData, stage: Stage): boolean {
       return d.ideas.length > 0;
     case "logline":
       return d.loglines.length > 0;
-    case "plan":
-      return Boolean(d.synopsis.trim()) || d.episodes.length > 0;
     default:
       return false;
   }
@@ -248,10 +247,6 @@ export function stageIssues(d: SeriesData, stage: Stage): string[] {
       break;
     case "plan":
       if (!d.synopsis.trim()) out.push("시놉시스를 적으세요.");
-      if (d.episodes.length !== d.episodeCount) out.push(`회차 구성이 ${d.episodes.length}화입니다. 작품 설정의 ${d.episodeCount}화와 맞추세요(회차 수를 바꾸거나 회차를 더하고 빼세요).`);
-      d.episodes.forEach((e, i) => {
-        if (!e.title.trim() || !e.summary.trim()) out.push(`${i + 1}화의 제목과 줄거리를 적으세요.`);
-      });
       break;
     case "characters": {
       const named = d.characters.filter((c) => c.name.trim());
@@ -297,9 +292,13 @@ export function readSeries(raw: unknown): { data: SeriesData; recovered: boolean
 }
 export const parseSeries = (raw: unknown) => readSeries(raw).data;
 
-/** Episode rows of the plan follow the episode count: kept from the front, blank ones added at the end. */
-export function fitEpisodes(d: SeriesData, count = d.episodeCount): EpisodePlan[] {
-  const out = d.episodes.slice(0, count);
+/**
+ * The episode slots (2026-12-17: the episodes are only a number — no titles or outlines in the plan). A slot
+ * remembers its episode's document. Slots are never dropped: with a smaller episode count the later episodes are
+ * just not shown, and come back when the count grows again.
+ */
+export function episodeSlots(d: SeriesData, count = d.episodeCount): EpisodePlan[] {
+  const out = [...d.episodes];
   while (out.length < count) out.push({ id: newId(), title: "", summary: "", hook: "", projectId: "" });
   return out;
 }
@@ -355,6 +354,8 @@ export const EpisodeSchema = z.object({
   approvedThrough: z.number().int().default(-1),
   seriesId: z.string(),
   number: z.number().int().min(1).max(MAX_EPISODES),
+  /** what this episode is about, in the team's words (optional: without it the AI takes this episode's share of the synopsis or the scenario) */
+  brief: s(2000),
   scenes: z.array(SceneSchema).max(80).default([]),
   /** per stage: the fingerprint of the series plan (and, for the script, the scene cards) when it was approved */
   approved: z.object({ scenes: s(40), script: s(40) }).default({ scenes: "", script: "" }),
@@ -373,7 +374,7 @@ export function readEpisode(raw: unknown): { data: EpisodeData; recovered: boole
 export const parseEpisode = (raw: unknown) => readEpisode(raw).data;
 
 /** The episode's title as the list and the header show it. */
-export const episodeTitle = (seriesTitle: string, number: number, title: string) => `${seriesTitle} · ${number}화${title.trim() ? ` ${title.trim()}` : ""}`;
+export const episodeTitle = (seriesTitle: string, number: number) => `${seriesTitle} · ${number}화`;
 
 export const sceneHeading = (sc: Scene, i: number) => `S#${String(i + 1).padStart(2, "0")} ${sc.intExt}. ${sc.place.trim() || "장소 미정"}${sc.time.trim() ? ` - ${sc.time.trim()}` : ""}`;
 

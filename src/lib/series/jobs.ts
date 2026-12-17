@@ -27,7 +27,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   sx_scenario: "시나리오 읽기",
   sx_loglines: "로그라인 만들기",
   sx_world: "세계관·배경 만들기",
-  sx_plan: "시놉시스·회차 구성 만들기",
+  sx_plan: "시놉시스 만들기",
   sx_characters: "캐릭터 만들기",
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
@@ -79,12 +79,6 @@ const CharacterOut = z.object({
   costume: z.string().describe("기본 의상과 늘 지니는 것"),
   voice: z.string().describe("목소리와 말투"),
 });
-const EpisodeOut = z.object({
-  title: z.string().describe("회차 제목"),
-  summary: z.string().describe("이 회차의 줄거리 3~5문장: 시작 상황 → 사건 → 끝 상태"),
-  hook: z.string().describe("첫 장면의 훅과, 다음 화를 보게 하는 끝 장면"),
-});
-
 export const PLAN_OUT = {
   sx_ideas: z.object({ ideas: z.array(IdeaOut) }),
   sx_scenario: z.object({
@@ -98,10 +92,7 @@ export const PLAN_OUT = {
   }),
   sx_loglines: z.object({ loglines: z.array(LoglineOut) }),
   sx_world: z.object({ world: WorldOut }),
-  sx_plan: z.object({
-    synopsis: z.string().describe("작품 전체의 시놉시스 (기승전결, 6~12문장)"),
-    episodes: z.array(EpisodeOut).describe("회차 순서대로, 요청한 회차 수만큼"),
-  }),
+  sx_plan: z.object({ synopsis: z.string().describe("작품 전체의 시놉시스 (기승전결, 6~12문장)") }),
   sx_characters: z.object({ characters: z.array(CharacterOut) }),
   ep_scenes: z.object({
     scenes: z.array(
@@ -193,12 +184,7 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown): S
     }
     case "sx_plan": {
       const o = PLAN_OUT.sx_plan.parse(output);
-      return editStage(d, "plan", (x) => ({
-        ...x,
-        synopsis: clip(o.synopsis, 6000),
-        // an episode already opened keeps its document
-        episodes: o.episodes.slice(0, x.episodeCount).map((e, n) => ({ id: x.episodes[n]?.id ?? newId(), title: clip(e.title, 200), summary: clip(e.summary, 1500), hook: clip(e.hook, 600), projectId: x.episodes[n]?.projectId ?? "" })),
-      }));
+      return editStage(d, "plan", (x) => ({ ...x, synopsis: clip(o.synopsis, 6000) }));
     }
     case "sx_characters": {
       const o = PLAN_OUT.sx_characters.parse(output);

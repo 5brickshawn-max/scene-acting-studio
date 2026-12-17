@@ -9,7 +9,9 @@ import {
   FORMAT_LABEL,
   STAGES,
   STAGE_LABEL,
+  MAX_EPISODES,
   createEpisode,
+  episodeSlots,
   editStage,
   episodeTitle,
   fmtSeconds,
@@ -28,7 +30,8 @@ import { CharactersStage, IdeaStage, LoglineStage, PlanStage, WorldStage, type S
 
 export type EpisodeRow = { projectId: string; currentStep: number; approvedThrough: number; updatedAt: string };
 
-const OPS = { parse: parseSeries, reopen: (d: SeriesData, stage: Stage) => editStage(d, stage, (x) => x) };
+const OPS = { parse: parseSeries, reopen: (d: SeriesData, stage: Stage | "settings") => (stage === "settings" ? d : editStage(d, stage, (x) => x)) };
+const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800];
 type View = Stage | "episodes";
 
 export function SeriesEditor(props: {
@@ -44,7 +47,7 @@ export function SeriesEditor(props: {
   /** the episode documents that exist, by project id */
   episodeRows: EpisodeRow[];
 }) {
-  const doc = useDoc<SeriesData, Stage>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
+  const doc = useDoc<SeriesData, Stage | "settings">(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
   const [view, setView] = useState<View>(() => {
     const first = STAGES.find((s) => stageStatus(props.initialData, s) !== "approved");
@@ -110,7 +113,7 @@ export function SeriesEditor(props: {
               aria-current={view === "episodes" ? "step" : undefined}
               className={`w-full text-left rounded-lg border px-3 py-2 text-[14px] font-semibold ${view === "episodes" ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
             >
-              씬 구성·대본 ({d.episodes.length}화)
+              씬 구성·대본 ({d.episodeCount}화)
             </button>
           </div>
           <p className="text-[13px] text-muted">
@@ -119,7 +122,10 @@ export function SeriesEditor(props: {
         </nav>
         <div className="min-w-0 space-y-4">
           <DocNotices doc={doc} what="작품" />
-          <TitleField doc={doc} />
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+            <TitleField doc={doc} />
+            <LengthFields doc={doc} />
+          </div>
           {view === "idea" && <IdeaStage doc={doc} go={go} />}
           {view === "logline" && <LoglineStage doc={doc} go={go} />}
           {view === "world" && <WorldStage doc={doc} go={go} />}
@@ -156,32 +162,63 @@ function TitleField({ doc }: { doc: SeriesDoc }) {
   );
 }
 
+/** 분량: how many episodes and how long each is — only numbers, changed at any time, approvals untouched. */
+function LengthFields({ doc }: { doc: SeriesDoc }) {
+  const { canEdit } = usePlan();
+  const d = doc.data;
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="분량">
+      <span className="text-sm font-semibold text-muted">분량</span>
+      <input
+        className="input w-20"
+        type="number"
+        min={1}
+        max={MAX_EPISODES}
+        value={d.episodeCount}
+        disabled={!canEdit}
+        aria-label="회차 수"
+        onChange={(e) => {
+          const n = Math.max(1, Math.min(MAX_EPISODES, Math.round(Number(e.target.value) || 1)));
+          doc.edit("settings", (x) => ({ ...x, episodeCount: n }));
+        }}
+      />
+      <span className="text-sm">화 ×</span>
+      <select className="select w-auto" value={d.episodeSeconds} disabled={!canEdit} aria-label="회차당 길이" onChange={(e) => doc.edit("settings", (x) => ({ ...x, episodeSeconds: Number(e.target.value) }))}>
+        {[...new Set([...LENGTHS, d.episodeSeconds])].sort((a, b) => a - b).map((sec) => (
+          <option key={sec} value={sec}>{fmtSeconds(sec)}</option>
+        ))}
+      </select>
+      <span className="text-sm text-muted">= 약 {fmtSeconds(d.episodeCount * d.episodeSeconds)}</span>
+    </div>
+  );
+}
+
 const EP_STEP = ["씬 구성", "대본", "대본 승인됨"];
 
 function EpisodesPanel({ doc, rows, go }: { doc: SeriesDoc; rows: EpisodeRow[]; go: (v: View) => void }) {
   const { canEdit, workspaceId, projectId } = usePlan();
   const router = useRouter();
   const d = doc.data;
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const byId = new Map(rows.map((r) => [r.projectId, r]));
   const open = STAGES.filter((s) => stageStatus(d, s) !== "approved");
 
-  /** An episode's document is made the first time the episode is opened, and the plan remembers it. */
-  async function openEpisode(id: string, number: number) {
-    const e = d.episodes.find((x) => x.id === id);
-    if (!e) return;
-    if (e.projectId) return router.push(`/projects/${e.projectId}`);
-    setBusy(id);
+  /** An episode's document is made the first time the episode is opened, and its slot remembers it. */
+  async function openEpisode(index: number) {
+    const slots = episodeSlots(doc.data, index + 1);
+    const slot = slots[index];
+    if (slot.projectId) return router.push(`/projects/${slot.projectId}`);
+    setBusy(index);
     setError(null);
-    const name = episodeTitle(d.title, number, e.title);
-    const { data: epId, error } = await supabaseBrowser().rpc("create_project", { p_workspace_id: workspaceId, p_name: name, p_data: createEpisode(projectId, number, name) });
+    const name = episodeTitle(d.title, index + 1);
+    const { data: epId, error } = await supabaseBrowser().rpc("create_project", { p_workspace_id: workspaceId, p_name: name, p_data: createEpisode(projectId, index + 1, name) });
     if (error || !epId) {
       setBusy(null);
       return setError("회차 문서를 만들지 못했습니다: " + (error?.message ?? ""));
     }
     // linking the document is bookkeeping, not a change of the plan: approvals stay
-    const v = await doc.commit({ ...doc.data, episodes: doc.data.episodes.map((x) => (x.id === id ? { ...x, projectId: epId as string } : x)) }, "save", `${number}화 문서 만들기`);
+    const v = await doc.commit({ ...doc.data, episodes: episodeSlots(doc.data, index + 1).map((x, i) => (i === index ? { ...x, projectId: epId as string } : x)) }, "save", `${index + 1}화 문서 만들기`);
     setBusy(null);
     if (v) router.push(`/projects/${epId}`);
   }
@@ -190,7 +227,7 @@ function EpisodesPanel({ doc, rows, go }: { doc: SeriesDoc; rows: EpisodeRow[]; 
     <section className="space-y-4">
       <h2 className="text-xl font-bold">회차 작업 — 씬 구성·대본</h2>
       <p className="text-muted -mt-2">
-        회차마다 씬으로 나누고(씬 구성) 대본을 씁니다. 회차는 각자 저장되고 버전이 따로 쌓여, 여러 사람이 다른 회차를 동시에 작업할 수 있습니다. 화면비 {FORMAT_ASPECT[d.format]} · 회차당 {fmtSeconds(d.episodeSeconds)}.
+        회차는 숫자로만 정합니다(위 ‘분량’). 회차마다 씬으로 나누고(씬 구성) 대본을 씁니다. 회차는 각자 저장되고 버전이 따로 쌓여, 여러 사람이 다른 회차를 동시에 작업할 수 있습니다. 화면비 {FORMAT_ASPECT[d.format]} · 회차당 {fmtSeconds(d.episodeSeconds)}.
       </p>
       {open.length > 0 && (
         <p className="notice notice-warn">
@@ -201,39 +238,30 @@ function EpisodesPanel({ doc, rows, go }: { doc: SeriesDoc; rows: EpisodeRow[]; 
         </p>
       )}
       {error && <p className="notice notice-error" role="alert">{error}</p>}
-      {d.episodes.length === 0 ? (
-        <div className="card p-8 text-center text-muted">
-          회차 구성이 아직 없습니다.{" "}
-          <button className="underline" onClick={() => go("plan")}>
-            시놉시스·회차 구성
-          </button>
-          에서 먼저 회차를 나누세요.
-        </div>
-      ) : (
-        <ol className="card divide-y divide-line">
-          {d.episodes.map((e, i) => {
-            const row = e.projectId ? byId.get(e.projectId) : undefined;
-            return (
-              <li key={e.id} className="p-4 flex flex-wrap items-center gap-4">
-                <span className="grid place-items-center size-10 rounded-full bg-[#26301f] text-white font-bold shrink-0">{i + 1}</span>
-                <div className="flex-1 min-w-[220px]">
-                  <div className="font-semibold">{e.title || `${i + 1}화`}</div>
-                  <div className="text-sm text-muted line-clamp-2">{e.summary || "줄거리가 비어 있습니다."}</div>
-                </div>
-                <span className={`pill ${row ? (row.approvedThrough >= 1 ? "pill-ok" : "pill-accent") : ""}`}>{row ? EP_STEP[Math.min(2, row.approvedThrough + 1)] + (row.approvedThrough >= 1 ? "" : " 작업 중") : "시작 전"}</span>
-                {e.projectId ? (
-                  <Link className="btn btn-sm btn-primary" href={`/projects/${e.projectId}`}>
-                    열기
-                  </Link>
-                ) : (
-                  <button className="btn btn-sm btn-primary" disabled={!canEdit || busy !== null} onClick={() => openEpisode(e.id, i + 1)}>
-                    {busy === e.id ? "만드는 중…" : "시작하기"}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+      <ol className="card divide-y divide-line">
+        {Array.from({ length: d.episodeCount }, (_, i) => {
+          const slot = d.episodes[i];
+          const row = slot?.projectId ? byId.get(slot.projectId) : undefined;
+          return (
+            <li key={i} className="p-4 flex flex-wrap items-center gap-4">
+              <span className="grid place-items-center size-10 rounded-full bg-[#26301f] text-white font-bold shrink-0">{i + 1}</span>
+              <div className="flex-1 min-w-[160px] font-semibold">{i + 1}화</div>
+              <span className={`pill ${row ? (row.approvedThrough >= 1 ? "pill-ok" : "pill-accent") : ""}`}>{row ? EP_STEP[Math.min(2, row.approvedThrough + 1)] + (row.approvedThrough >= 1 ? "" : " 작업 중") : "시작 전"}</span>
+              {slot?.projectId ? (
+                <Link className="btn btn-sm btn-primary" href={`/projects/${slot.projectId}`}>
+                  열기
+                </Link>
+              ) : (
+                <button className="btn btn-sm btn-primary" disabled={!canEdit || busy !== null} onClick={() => openEpisode(i)}>
+                  {busy === i ? "만드는 중…" : "시작하기"}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {d.episodes.slice(d.episodeCount).some((e) => e.projectId) && (
+        <p className="field-help">회차 수를 줄여 보이지 않는 회차의 문서가 있습니다. 회차 수를 다시 늘리면 그대로 나타납니다.</p>
       )}
     </section>
   );

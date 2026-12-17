@@ -3,10 +3,8 @@ import { useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import {
   FORMATS,
-  FORMAT_DEFAULTS,
   FORMAT_HELP,
   FORMAT_LABEL,
-  MAX_EPISODES,
   ROLES,
   ROLE_LABEL,
   STAGES,
@@ -15,8 +13,6 @@ import {
   adoptedLogline,
   approveStage,
   editStage,
-  fitEpisodes,
-  fmtSeconds,
   newId,
   stageIssues,
   stageStatus,
@@ -27,10 +23,9 @@ import {
 import type { Doc } from "../use-project-doc";
 import { AiButton, LineList, StageShell, TextField, usePlan } from "./shared";
 
-export type SeriesDoc = Doc<SeriesData, Stage>;
+/** "settings": the episode count and length — changed at any time, re-opening no stage */
+export type SeriesDoc = Doc<SeriesData, Stage | "settings">;
 type P = { doc: SeriesDoc; go: (s: Stage | "episodes") => void };
-
-const LENGTHS = [30, 60, 90, 120, 180, 300, 420, 600, 900, 1200, 1800];
 
 function shell(doc: SeriesDoc, stage: Stage, go: P["go"]) {
   const i = STAGES.indexOf(stage);
@@ -158,48 +153,25 @@ export function IdeaStage({ doc, go }: P) {
   const set = (fn: (x: SeriesData) => SeriesData) => doc.edit("idea", fn);
   const patchIdea = (id: string, patch: Partial<SeriesData["ideas"][number]>) => set((x) => ({ ...x, ideas: x.ideas.map((i) => (i.id === id ? { ...i, ...patch } : i)) }));
   return (
-    <StageShell {...shell(doc, "idea", go)} help="작품의 형식과 분량을 정하고, 아이디어 카드 가운데 하나를 채택합니다. 원고가 있으면 원고에서 시작할 수 있습니다.">
+    <StageShell {...shell(doc, "idea", go)} help="작품의 형식을 정하고, 아이디어 카드 가운데 하나를 채택합니다. 원고가 있으면 원고에서 시작할 수 있습니다.">
       <div className="card p-4 space-y-4">
         <h3 className="section-title">작품 설정</h3>
         <div role="group" aria-label="형식">
           <div className="field-label">형식</div>
           <div className="seg">
             {FORMATS.map((f) => (
-              <button key={f} type="button" aria-pressed={d.format === f} disabled={!canEdit} onClick={() => set((x) => (x.format === f ? x : { ...x, format: f, ...FORMAT_DEFAULTS[f] }))}>
+              <button key={f} type="button" aria-pressed={d.format === f} disabled={!canEdit} onClick={() => set((x) => ({ ...x, format: f }))}>
                 {FORMAT_LABEL[f]}
               </button>
             ))}
           </div>
           <p className="field-help">{FORMAT_HELP[d.format]}</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <label>
-            <span className="field-label">회차 수</span>
-            <input
-              className="input"
-              type="number"
-              min={1}
-              max={MAX_EPISODES}
-              value={d.episodeCount}
-              disabled={!canEdit}
-              onChange={(e) => {
-                const n = Math.max(1, Math.min(MAX_EPISODES, Math.round(Number(e.target.value) || 1)));
-                set((x) => ({ ...x, episodeCount: n }));
-              }}
-            />
-          </label>
-          <label>
-            <span className="field-label">회차당 길이</span>
-            <select className="select" value={d.episodeSeconds} disabled={!canEdit} onChange={(e) => set((x) => ({ ...x, episodeSeconds: Number(e.target.value) }))}>
-              {[...new Set([...LENGTHS, d.episodeSeconds])].sort((a, b) => a - b).map((sec) => (
-                <option key={sec} value={sec}>{fmtSeconds(sec)}</option>
-              ))}
-            </select>
-          </label>
+        <div className="grid gap-4 sm:grid-cols-2">
           <TextField label="장르" value={d.genre} onChange={(v) => set((x) => ({ ...x, genre: v }))} placeholder="예: 유아 어드벤처 · 로맨틱 코미디" />
           <TextField label="시청층" value={d.audience} onChange={(v) => set((x) => ({ ...x, audience: v }))} placeholder="예: 4~7세와 부모 · 20대 여성" />
         </div>
-        <p className="field-help">전체 분량 약 {fmtSeconds(d.episodeCount * d.episodeSeconds)}.</p>
+        <p className="field-help">회차 수와 회차당 길이는 화면 위 ‘분량’에서 언제든 바꿉니다.</p>
       </div>
 
       <SourceCard doc={doc} />
@@ -361,75 +333,23 @@ export function WorldStage({ doc, go }: P) {
   );
 }
 
-// ───────────────────────── 4. 시놉시스·회차 구성 ─────────────────────────
+// ───────────────────────── 4. 시놉시스 ─────────────────────────
 
 export function PlanStage({ doc, go }: P) {
-  const { canEdit } = usePlan();
   const d = doc.data;
-  const set = (fn: (x: SeriesData) => SeriesData) => doc.edit("plan", fn);
-  const patch = (id: string, p: Partial<SeriesData["episodes"][number]>) => set((x) => ({ ...x, episodes: x.episodes.map((e) => (e.id === id ? { ...e, ...p } : e)) }));
-  const filled = Boolean(d.synopsis.trim()) || d.episodes.length > 0;
+  const filled = Boolean(d.synopsis.trim());
   return (
-    <StageShell {...shell(doc, "plan", go)} help={`작품 전체의 줄거리와, ${d.episodeCount}화를 어떻게 나눌지 정합니다. 회차마다 회차당 ${fmtSeconds(d.episodeSeconds)}에 담을 수 있는 만큼만 넣습니다.`}>
+    <StageShell {...shell(doc, "plan", go)} help="작품 전체의 줄거리를 씁니다. 회차는 제목이나 회차별 줄거리 없이 숫자(회차 수 × 회차당 길이)로만 정하며, 화면 위 ‘분량’에서 언제든 바꿀 수 있습니다.">
       <AiButton
         kind="sx_plan"
-        label={filled ? "시놉시스·회차 구성 다시 만들기" : "시놉시스·회차 구성 만들기"}
+        label={filled ? "시놉시스 다시 만들기" : "시놉시스 만들기"}
         withNote
         disabled={!adoptedLogline(d)}
         reason="먼저 로그라인을 채택하세요."
-        confirm={filled ? "지금 시놉시스와 회차 구성을 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
+        confirm={filled ? "지금 시놉시스를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
       />
       <div className="card p-4">
-        <TextField label="시놉시스" rows={8} value={d.synopsis} onChange={(v) => set((x) => ({ ...x, synopsis: v }))} placeholder="기승전결이 보이게 6~12문장" />
-      </div>
-      <div className="card p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h3 className="section-title">회차 구성</h3>
-          <span className={`pill ${d.episodes.length === d.episodeCount ? "" : "pill-warn"}`}>
-            {d.episodes.length}화 / 설정 {d.episodeCount}화
-          </span>
-          {canEdit && d.episodes.length !== d.episodeCount && (
-            <>
-              <button className="btn btn-sm" onClick={() => set((x) => ({ ...x, episodes: fitEpisodes(x) }))}>
-                {d.episodes.length < d.episodeCount ? `빈 회차를 더해 ${d.episodeCount}화로` : `뒤를 잘라 ${d.episodeCount}화로`}
-              </button>
-              {d.episodes.length > 0 && (
-                <button className="btn btn-sm" onClick={() => doc.edit("idea", (x) => ({ ...x, episodeCount: x.episodes.length }))}>
-                  작품 설정을 {d.episodes.length}화로
-                </button>
-              )}
-            </>
-          )}
-        </div>
-        <ol className="space-y-3">
-          {d.episodes.map((e, i) => (
-            <li key={e.id} className="rounded-xl border border-line p-3 space-y-2">
-              <div className="flex items-center gap-2">
-                <span className="grid place-items-center size-8 rounded-full bg-[#26301f] text-white text-sm font-bold shrink-0">{i + 1}</span>
-                <input className="input" value={e.title} disabled={!canEdit} placeholder={`${i + 1}화 제목`} aria-label={`${i + 1}화 제목`} onChange={(ev) => patch(e.id, { title: ev.target.value })} />
-                {canEdit && (
-                  <button
-                    className="btn btn-sm btn-danger shrink-0"
-                    aria-label={`${i + 1}화 지우기`}
-                    onClick={() => {
-                      if (e.projectId && !window.confirm("이 회차에는 이미 씬 구성·대본 문서가 있습니다. 구성에서 빼면 회차 목록에서 사라집니다(문서 자체는 지워지지 않습니다). 뺄까요?")) return;
-                      set((x) => ({ ...x, episodes: x.episodes.filter((k) => k.id !== e.id) }));
-                    }}
-                  >
-                    빼기
-                  </button>
-                )}
-              </div>
-              <TextField label="줄거리" rows={3} value={e.summary} onChange={(v) => patch(e.id, { summary: v })} />
-              <TextField label="훅과 끝" rows={2} value={e.hook} onChange={(v) => patch(e.id, { hook: v })} placeholder="첫 장면의 훅 · 다음 화를 보게 하는 끝" />
-            </li>
-          ))}
-        </ol>
-        {canEdit && d.episodes.length < MAX_EPISODES && (
-          <button className="btn btn-sm" onClick={() => set((x) => ({ ...x, episodes: [...x.episodes, { id: newId(), title: "", summary: "", hook: "", projectId: "" }] }))}>
-            + 회차 더하기
-          </button>
-        )}
+        <TextField label="시놉시스" rows={12} value={d.synopsis} onChange={(v) => doc.edit("plan", (x) => ({ ...x, synopsis: v }))} placeholder="기승전결이 보이게 6~12문장" />
       </div>
     </StageShell>
   );
@@ -444,7 +364,7 @@ export function CharactersStage({ doc, go }: P) {
   const patch = (id: string, p: Partial<Character>) => set((x) => ({ ...x, characters: x.characters.map((c) => (c.id === id ? { ...c, ...p } : c)) }));
   const filled = d.characters.length > 0;
   return (
-    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. (인물 그림·목소리는 다음 업데이트에서 이 단계에 붙습니다.)">
+    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. (참고 그림 올리기와 인물 그림·목소리 생성은 다음 업데이트의 비주얼 단계에서 합니다.)">
       <div className="flex flex-wrap items-start gap-3">
         <AiButton
           kind="sx_characters"

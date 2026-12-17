@@ -31,7 +31,7 @@ function work(): SeriesData {
   d = applySeriesJob(d, "sx_loglines", { loglines: [{ text: "겁 많은 아빠가 딸을 구하러 폭우 치는 숲에 들어간다.", protagonist: "아빠", goal: "딸을 찾는다", obstacle: "벌레와 뱀", stakes: "딸의 믿음" }] });
   d = editStage(d, "logline", (x) => ({ ...x, loglineId: x.loglines[0].id }));
   d = applySeriesJob(d, "sx_world", { world: { summary: "유리 공예의 섬", era: "현대", place: "무라노 섬", language: "한국어", life: "", look: "파스텔 집", rules: ["몰리는 양말이다"], taboos: ["욕설", "휴대폰 통화"], tone: "포근함" } });
-  d = applySeriesJob(d, "sx_plan", { synopsis: "캠핑을 간 가족이 숲에서 소동을 겪는다.", episodes: [{ title: "캠핑 소동", summary: "숲에서 길을 잃는다.", hook: "비명" }, { title: "돌아오는 길", summary: "아빠가 업고 돌아온다.", hook: "슈퍼 영웅" }] });
+  d = applySeriesJob(d, "sx_plan", { synopsis: "캠핑을 간 가족이 숲에서 소동을 겪는다." });
   return applySeriesJob(d, "sx_characters", { characters: [{ name: "하나", role: "lead", intro: "여섯 살", personality: "씩씩함", want: "모험", appearance: "단발머리", costume: "노란 우비", voice: "또랑또랑" }] });
 }
 const go = () => {};
@@ -41,7 +41,7 @@ describe("series stage screens", () => {
     const html = render(work(), (doc) => <IdeaStage doc={doc} go={go} />);
     expect(html).toContain("1. 아이디어");
     expect(html).toContain("OTT·TV 시리즈 (가로 16:9)");
-    expect(html).toContain("전체 분량 약 14분");
+    expect(html).toContain("회차 수와 회차당 길이는 화면 위 ‘분량’에서 언제든 바꿉니다.");
     expect(html).toContain("20화_캠핑소동.pdf");
     expect(html).toContain("원고를 읽어 기획 채우기");
     expect(html).toContain("아이디어 3개 만들기");
@@ -64,10 +64,11 @@ describe("series stage screens", () => {
     expect(world).toContain("세계관·배경 다시 만들기");
     expect(world).toContain("몰리는 양말이다");
     expect(world).toContain("지우기: 휴대폰 통화");
-    const plan = render({ ...d, episodeCount: 3 }, (doc) => <PlanStage doc={doc} go={go} />);
-    expect(plan).toContain("2화 / 설정 3화");
-    expect(plan).toContain("빈 회차를 더해 3화로");
-    expect(plan).toContain("작품 설정을 2화로");
+    const plan = render(d, (doc) => <PlanStage doc={doc} go={go} />);
+    expect(plan).toContain("4. 시놉시스");
+    expect(plan).toContain("시놉시스 다시 만들기");
+    expect(plan).toContain("숫자(회차 수 × 회차당 길이)로만");
+    expect(plan).not.toContain("화 제목");
     const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} />);
     expect(cast).toContain("캐릭터 다시 만들기");
     expect(cast).toContain("+ 인물 더하기");
@@ -78,7 +79,7 @@ describe("series stage screens", () => {
     let d = STAGES.reduce((x, s) => approveStage(x, s), work());
     const ok = render(d, (doc) => <WorldStage doc={doc} go={go} />);
     expect(ok).toContain("승인 취소");
-    expect(ok).toContain("다음: 시놉시스·회차 구성 →");
+    expect(ok).toContain("다음: 시놉시스 →");
     d = editStage(d, "logline", (x) => ({ ...x, loglines: x.loglines.map((l) => ({ ...l, goal: "딸과 몰리를 찾는다" })) }));
     const again = render(d, (doc) => <WorldStage doc={doc} go={go} />);
     expect(again).toContain("다시 확인 필요");
@@ -102,10 +103,12 @@ describe("series and episode editors", () => {
     expect(html).toContain("← 작품 목록");
     expect(html).toContain("OTT·TV 시리즈 (가로 16:9) · 2화 × 7분");
     expect(html).toContain("씬 구성·대본 (2화)");
+    expect(html).toContain('aria-label="회차 수"');
+    expect(html).toContain("= 약 14분");
     expect(html).toContain("2. 로그라인");
     expect(html).toContain("로그라인 3개 만들기");
     const done = STAGES.reduce((x, s) => approveStage(x, s), work());
-    const eps = renderToStaticMarkup(<SeriesEditor {...base} initialData={{ ...done, episodes: done.episodes.map((e, i) => (i ? e : { ...e, projectId: "ep1" })) }} episodeRows={[{ projectId: "ep1", currentStep: 1, approvedThrough: 0, updatedAt: "" }]} />);
+    const eps = renderToStaticMarkup(<SeriesEditor {...base} initialData={{ ...done, episodes: [{ id: "a", title: "", summary: "", hook: "", projectId: "ep1" }] }} episodeRows={[{ projectId: "ep1", currentStep: 1, approvedThrough: 0, updatedAt: "" }]} />);
     expect(eps).toContain("회차 작업 — 씬 구성·대본");
     expect(eps).toContain("대본 작업 중");
     expect(eps).toContain("시작하기");
@@ -116,8 +119,9 @@ describe("series and episode editors", () => {
     const mark = seriesBasis(series);
     let ep = applyEpisodeJob(createEpisode("s", 1, "캠핑 소동"), "ep_scenes", { scenes: [{ intExt: "EXT", place: "캠핑장", time: "낮", summary: "텐트를 친다.", seconds: 200 }, { intExt: "EXT", place: "숲", time: "해질녘", summary: "길을 잃는다.", seconds: 220 }] });
     const cards = out("episode-scenes", renderToStaticMarkup(<EpisodeEditor {...base} initialData={ep} seriesId="s" series={series} number={1} />));
-    expect(cards).toContain("하나와 몰리 · 1화 캠핑 소동");
-    expect(cards).toContain("이 회차의 줄거리");
+    expect(cards).toContain("하나와 몰리 · 1화");
+    expect(cards).toContain("이 회차의 내용 (선택)");
+    expect(cards).toContain("원고를 2화로 나눴을 때");
     expect(cards).toContain("씬 구성 다시 만들기");
     expect(cards).toContain("7분</strong> / 회차 길이 7분");
     expect(cards).toContain("승인하고 다음: 대본 →");

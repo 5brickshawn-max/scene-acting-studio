@@ -12,7 +12,7 @@ import {
   epStageStatus,
   approveEpStage,
   editEpStage,
-  fitEpisodes,
+  episodeSlots,
   fmtSeconds,
   newId,
   parseSeries,
@@ -35,7 +35,7 @@ function planned(): SeriesData {
   d = applySeriesJob(d, "sx_loglines", { loglines: [{ text: "겁 많은 아빠가 딸을 구하러 폭우 치는 숲에 들어간다.", protagonist: "아빠", goal: "딸을 찾는다", obstacle: "벌레와 뱀", stakes: "딸의 믿음" }] });
   d = editStage(d, "logline", (x) => ({ ...x, loglineId: x.loglines[0].id }));
   d = applySeriesJob(d, "sx_world", { world: { summary: "유리 공예의 섬", era: "현대", place: "무라노 섬", language: "한국어", life: "", look: "파스텔 집", rules: ["몰리는 양말이다"], taboos: ["욕설"], tone: "포근함" } });
-  d = applySeriesJob(d, "sx_plan", { synopsis: "캠핑을 간 가족이 숲에서 소동을 겪는다.", episodes: [{ title: "캠핑 소동", summary: "숲에서 길을 잃는다.", hook: "비명" }, { title: "돌아오는 길", summary: "아빠가 업고 돌아온다.", hook: "슈퍼 영웅" }] });
+  d = applySeriesJob(d, "sx_plan", { synopsis: "캠핑을 간 가족이 숲에서 소동을 겪는다." });
   d = applySeriesJob(d, "sx_characters", { characters: [{ name: "하나", role: "lead", intro: "여섯 살", personality: "씩씩함", want: "모험", appearance: "단발머리", costume: "노란 우비", voice: "또랑또랑" }, { name: "아빠", role: "support", intro: "유리 공예가", personality: "겁이 많음", want: "딸의 영웅", appearance: "마른 체형", costume: "체크 셔츠", voice: "다정함" }] });
   return d;
 }
@@ -63,7 +63,7 @@ describe("시리즈 기획", () => {
     expect(d.ideas.map((i) => i.title)).toEqual(["다른 안", "캠핑 소동"]);
     expect(d.ideaId).toBe(d.ideas[1].id);
     expect(d.world.rules).toEqual(["몰리는 양말이다"]);
-    expect(d.episodes.map((e) => e.title)).toEqual(["캠핑 소동", "돌아오는 길"]);
+    expect(d.synopsis).toBe("캠핑을 간 가족이 숲에서 소동을 겪는다.");
     expect(d.characters.map((c) => c.role)).toEqual(["lead", "support"]);
     expect(STAGES.flatMap((s) => stageIssues(approveAll(d), s))).toEqual([]);
   });
@@ -85,13 +85,19 @@ describe("시리즈 기획", () => {
     expect(STAGES.map((s) => stageStatus(more, s))).toEqual(Array(5).fill("approved"));
   });
 
-  it("the episode plan follows the episode count, and a plan made again keeps the episodes already opened", () => {
-    let d = planned();
-    d = { ...d, episodes: d.episodes.map((e, i) => (i === 0 ? { ...e, projectId: "ep-1" } : e)) };
-    d = applySeriesJob(d, "sx_plan", { synopsis: "새 시놉시스", episodes: [{ title: "A", summary: "a", hook: "" }, { title: "B", summary: "b", hook: "" }, { title: "C", summary: "c", hook: "" }] });
-    expect(d.episodes.map((e) => [e.title, e.projectId])).toEqual([["A", "ep-1"], ["B", ""]]);
-    expect(fitEpisodes({ ...d, episodeCount: 4 })).toHaveLength(4);
-    expect(stageIssues({ ...d, episodeCount: 3 }, "plan")[0]).toContain("회차 구성이 2화입니다");
+  it("episodes are only a number: changing the count or the length re-opens nothing, and opened episodes keep their documents", () => {
+    let d = approveAll(planned());
+    // 분량 is a setting ("settings" edits re-open no stage)
+    d = { ...d, episodeCount: 12, episodeSeconds: 600 };
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(5).fill("approved"));
+    expect(stageIssues(d, "plan")).toEqual([]);
+    // the third episode is opened: its slot remembers the document
+    d = { ...d, episodes: episodeSlots(d, 3).map((e, i) => (i === 2 ? { ...e, projectId: "ep-3" } : e)) };
+    expect(d.episodes.map((e) => e.projectId)).toEqual(["", "", "ep-3"]);
+    // fewer episodes: the slot stays, and is there again when the count grows
+    d = { ...d, episodeCount: 2 };
+    expect(episodeSlots(d)[2].projectId).toBe("ep-3");
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(5).fill("approved"));
     const dup = editStage(d, "characters", (x) => ({ ...x, characters: [...x.characters, { ...x.characters[0], id: newId() }] }));
     expect(stageIssues(dup, "characters").join(" ")).toContain("이름이 겹칩니다: 하나");
   });
@@ -120,7 +126,8 @@ describe("시리즈 기획", () => {
     expect(upToLogline).not.toContain("[세계관·배경]");
     const all = seriesContext(d);
     expect(all).toContain("나오면 안 되는 것:\n- 욕설");
-    expect(all).toContain("1화 캠핑 소동\n  숲에서 길을 잃는다.");
+    expect(all).toContain("[시놉시스]\n캠핑을 간 가족이");
+    expect(all).not.toContain("[회차 구성]");
     expect(all).toContain("하나 (주인공) — 여섯 살");
   });
 });

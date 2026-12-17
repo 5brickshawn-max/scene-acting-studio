@@ -76,8 +76,6 @@ export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" 
       `[세계관·배경]\n${w.summary}\n시대: ${w.era}\n장소: ${w.place}\n대사 언어: ${w.language || "한국어"}${w.life ? `\n사회·생활: ${w.life}` : ""}${w.look ? `\n모습: ${w.look}` : ""}${w.tone ? `\n톤: ${w.tone}` : ""}${w.rules.length ? `\n규칙:\n${list(w.rules)}` : ""}${w.taboos.length ? `\n나오면 안 되는 것:\n${list(w.taboos)}` : ""}`,
     );
   if (has("plan") && d.synopsis.trim()) out.push(`[시놉시스]\n${d.synopsis}`);
-  if (has("plan") && d.episodes.some((e) => e.title || e.summary))
-    out.push(`[회차 구성]\n${d.episodes.map((e, i) => `${i + 1}화 ${e.title}\n  ${e.summary}${e.hook ? `\n  훅·끝: ${e.hook}` : ""}`).join("\n")}`);
   if (has("characters") && d.characters.some((c) => c.name.trim()))
     out.push(
       `[캐릭터]\n${d.characters
@@ -107,8 +105,8 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
     case "sx_world":
       return `${seriesContext(d, "logline")}\n\n이 작품의 세계관·배경을 정하세요. 여기서 정한 시대·장소·모습이 대본의 말투부터 인물의 의상, 장소·소품 그림, 영상까지 모든 단계에 들어갑니다. 그림으로 그릴 수 있게 구체적으로 쓰고, 나오면 안 되는 것에는 시대착오와 시청 연령에 맞지 않는 것을 적으세요.${note(input)}`;
     case "sx_plan":
-      return `${seriesContext(d, "world")}\n\n작품 전체의 시놉시스와 회차 구성을 쓰세요. 회차는 정확히 ${d.episodeCount}화, 회차당 ${fmtSeconds(d.episodeSeconds)}입니다. 회차마다 그 길이에 담을 수 있는 만큼의 사건만 넣으세요(${d.episodeSeconds <= 180 ? "사건 하나" : "작은 기승전결 하나"}). ${
-        src.trim() ? "원고의 사건 순서를 따라 회차로 나누세요. 원고가 한 회차 분량이면 그 한 회차를 원고대로 두고, 나머지 회차는 원고의 세계와 인물로 이어지는 이야기를 제안하세요." : "첫 화는 세계와 주인공을 사건 속에서 소개하고, 마지막 화는 로그라인의 질문에 답합니다."
+      return `${seriesContext(d, "world")}\n\n작품 전체의 시놉시스를 쓰세요: 기승전결이 보이는 6~12문장. 전체 분량(${d.episodeCount}화 × 회차당 ${fmtSeconds(d.episodeSeconds)})에 담을 수 있는 만큼의 이야기여야 합니다. ${
+        src.trim() ? "원고의 사건과 순서를 그대로 요약하세요." : "시작은 세계와 주인공을 사건 속에서 소개하고, 끝은 로그라인의 질문에 답합니다."
       }${note(input)}`;
     case "sx_characters":
       return `${seriesContext(d, "plan")}${
@@ -121,8 +119,13 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
 
 /** `number`: where the episode stands in the plan now (the plan may have been reordered since the episode was made). */
 function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: SeriesData, src: string, input: PlanInputT): string {
-  const plan = d.episodes[number - 1];
-  const head = `${seriesContext(d, "all")}\n\n[지금 쓰는 회차]\n${number}화 ${plan?.title ?? ep.title}\n${plan?.summary ?? ""}${plan?.hook ? `\n훅·끝: ${plan.hook}` : ""}\n회차 길이: ${fmtSeconds(d.episodeSeconds)}`;
+  const head = `${seriesContext(d, "all")}\n\n[지금 쓰는 회차]\n전체 ${d.episodeCount}화 가운데 ${number}화 · 회차 길이 ${fmtSeconds(d.episodeSeconds)}\n${
+    ep.brief.trim()
+      ? `이 회차의 내용(팀이 정함):\n${ep.brief.trim()}`
+      : d.episodeCount === 1
+        ? "이 회차 하나가 작품 전체입니다: 시놉시스 전체를 이 회차에 담습니다."
+        : `이 회차의 내용은 따로 정해지지 않았습니다. 시놉시스${src.trim() ? "와 원고" : ""}를 ${d.episodeCount}화로 고르게 나눴을 때 ${number}화가 맡을 부분을 쓰세요${src.trim() ? "(원고가 한 회차 분량뿐이면 원고 전체가 이 회차입니다)" : ""}.`
+  }`;
   if (kind === "ep_scenes")
     return `${head}\n\n이 회차를 씬으로 나누세요. 씬은 장소나 시간이 바뀌는 곳에서 나뉩니다. 씬마다 실내/실외, 장소 이름, 시간대, 씬 카드(누가 무엇을 하고 이 씬이 끝나면 무엇이 달라지는가), 길이(초)를 씁니다. 씬 길이의 합은 ${d.episodeSeconds}초에 맞추세요. 같은 장소는 같은 이름으로 쓰고, 장소 수는 꼭 필요한 만큼만(장소마다 배경 그림을 만들어야 합니다). ${
       src.trim() ? "원고에 이 회차의 내용이 있으면 원고의 씬 순서와 사건을 그대로 따르세요." : ""
