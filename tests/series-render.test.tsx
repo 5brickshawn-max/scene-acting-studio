@@ -207,3 +207,24 @@ describe("series and episode editors", () => {
     expect(script).toContain("캐릭터에 없는 이름이 대사를 합니다: 할아버지");
   });
 });
+
+describe("쇼트 분할 screen", () => {
+  it("lists a scene's shots with their settings, the 콘티 as an option, and what the script still lacks", async () => {
+    const { ShotsStage } = await import("@/app/projects/[id]/series/shots-stage");
+    const series = work();
+    let ep = createEpisode("s", 1, "");
+    ep = applyEpisodeJob(ep, "ep_scenes", { scenes: [{ intExt: "EXT", place: "숲", time: "밤", summary: "길을 잃는다", seconds: 30 }] });
+    ep = applyEpisodeJob(ep, "ep_script", { scenes: [{ scene: 1, blocks: [{ kind: "action", character: "", paren: "", text: "하나가 걷는다." }, { kind: "dialogue", character: "하나", paren: "", text: "누구 없어요?" }] }] });
+    const empty = render(series, () => <ShotsStage doc={{ data: ep, edit: () => {} } as never} series={series} chain={false} setChain={() => {}} />);
+    expect(empty).toContain("쇼트가 없는 씬 1개 나누기");
+    expect(empty).toContain("이 씬 나누기");
+    ep = applyEpisodeJob(ep, "ep_shots", { cast: [], scenes: [{ scene: 1, set: [], staging: [{ name: "하나", x: 0, z: 0, rot: 0, pose: "walk" }], shots: [{ size: "FS", angle: "eye", move: "tracking", lens: 35, seconds: 4, description: "하나가 숲길을 걷는다.", characters: ["하나"], assets: [], blocks: [2], bearing: 20, moved: [] }] }] }, {}, series);
+    const html = render(series, () => <ShotsStage doc={{ data: ep, edit: () => {} } as never} series={series} chain={false} setChain={() => {}} />);
+    expect(html).toContain("S#01-C01");
+    expect(html).toContain("콘티 보기 (선택)");
+    expect(html).toContain("하나가 숲길을 걷는다.");
+    expect(html).toContain("<strong>하나</strong>: 누구 없어요?");
+    expect(html).toContain("어느 쇼트에도 들어가지 않은 대본 블록이 1개 있습니다.");
+    expect(html).toContain("모든 씬에 쇼트가 있습니다");
+  });
+});

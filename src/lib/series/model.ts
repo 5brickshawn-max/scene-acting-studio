@@ -9,6 +9,7 @@
  * uploaded scenario text, written once — kept out of the series so every save does not copy it).
  */
 import { z } from "zod";
+import { BoardSchema, DummySchema, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES } from "./board";
 
 export const FORMATS = ["shorts", "series"] as const;
 export type Format = (typeof FORMATS)[number];
@@ -410,6 +411,34 @@ export const BlockSchema = z.object({
 });
 export type Block = z.infer<typeof BlockSchema>;
 
+/** 쇼트 분할 (2026-12-17): how many shots a scene and props a set hold. */
+export const MAX_SHOTS = 60;
+export const MAX_SET_PROPS = 30;
+
+/**
+ * A shot: first of all text and settings (what the video prompt is built from). The 콘티 (`board`) is optional:
+ * without one the shot is drawn from these settings, and a board saved by hand reports its size and angle back here.
+ */
+export const ShotSchema = z.object({
+  id: z.string(),
+  size: z.enum(SHOT_SIZES).catch("MS").default("MS"),
+  angle: z.enum(SHOT_ANGLES).catch("eye").default("eye"),
+  move: z.enum(SHOT_MOVES).catch("static").default("static"),
+  /** lens in mm */
+  lens: z.number().min(10).max(200).default(35),
+  seconds: z.number().min(0.5).max(60).default(3),
+  /** what the frame shows and what happens in it */
+  description: s(800),
+  /** who is in the frame (series character ids) */
+  characterIds: z.array(z.string().max(64)).max(12).default([]),
+  /** props and costumes that matter in this shot (series asset ids; the place comes from the scene) */
+  assetIds: z.array(z.string().max(64)).max(12).default([]),
+  /** the script blocks this shot plays (their ids) */
+  blockIds: z.array(z.string().max(64)).max(40).default([]),
+  board: BoardSchema.nullable().default(null),
+});
+export type Shot = z.infer<typeof ShotSchema>;
+
 export const SceneSchema = z.object({
   id: z.string(),
   intExt: z.enum(INT_EXT).default("INT"),
@@ -420,12 +449,15 @@ export const SceneSchema = z.object({
   /** planned length */
   seconds: z.number().min(0).max(MAX_EPISODE_SECONDS).default(0),
   blocks: z.array(BlockSchema).max(200).default([]),
+  shots: z.array(ShotSchema).max(MAX_SHOTS).default([]),
+  /** 콘티의 세트: walls and furniture, shared by every shot of the scene */
+  set: z.array(PropSchema).max(MAX_SET_PROPS).default([]),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
-export const EP_STAGES = ["scenes", "script"] as const;
+export const EP_STAGES = ["scenes", "script", "shots"] as const;
 export type EpStage = (typeof EP_STAGES)[number];
-export const EP_STAGE_LABEL: Record<EpStage, string> = { scenes: "씬 구성", script: "대본" };
+export const EP_STAGE_LABEL: Record<EpStage, string> = { scenes: "씬 구성", script: "대본", shots: "쇼트 분할" };
 
 export const EpisodeSchema = z.object({
   schema: z.literal("episode"),
@@ -438,7 +470,9 @@ export const EpisodeSchema = z.object({
   brief: s(2000),
   scenes: z.array(SceneSchema).max(80).default([]),
   /** per stage: the fingerprint of the series plan (and, for the script, the scene cards) when it was approved */
-  approved: z.object({ scenes: s(40), script: s(40) }).default({ scenes: "", script: "" }),
+  approved: z.object({ scenes: s(40), script: s(40), shots: s(40) }).default({ scenes: "", script: "", shots: "" }),
+  /** how each character is drawn as a dummy in the 콘티 (by character id) */
+  dummies: z.record(z.string().max(64), DummySchema).default({}),
 });
 export type EpisodeData = z.infer<typeof EpisodeSchema>;
 
@@ -471,6 +505,11 @@ export function blockSeconds(b: Block) {
 export const sceneScriptSeconds = (sc: Scene) => sc.blocks.reduce((t, b) => t + blockSeconds(b), 0);
 export const episodeScriptSeconds = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sceneScriptSeconds(sc), 0);
 export const episodePlannedSeconds = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sc.seconds, 0);
+export const sceneShotSeconds = (sc: Scene) => sc.shots.reduce((t, sh) => t + sh.seconds, 0);
+export const episodeShotSeconds = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sceneShotSeconds(sc), 0);
+export const episodeShotCount = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sc.shots.length, 0);
+/** "S#03-C05" */
+export const shotCode = (scene: number, shot: number) => `S#${String(scene + 1).padStart(2, "0")}-C${String(shot + 1).padStart(2, "0")}`;
 
 export function fmtSeconds(sec: number) {
   const r = Math.round(sec);
@@ -478,13 +517,17 @@ export function fmtSeconds(sec: number) {
 }
 
 export function epBasis(d: EpisodeData, stage: EpStage, seriesMark: string) {
-  return stage === "scenes" ? hash([seriesMark]) : hash([seriesMark, d.scenes.map((sc) => [sc.intExt, sc.place, sc.time, sc.summary, sc.seconds])]);
+  if (stage === "scenes") return hash([seriesMark]);
+  const cards = d.scenes.map((sc) => [sc.intExt, sc.place, sc.time, sc.summary, sc.seconds]);
+  if (stage === "script") return hash([seriesMark, cards]);
+  // the shots follow the script: its words, and who says them
+  return hash([seriesMark, cards, d.scenes.map((sc) => sc.blocks.map((b) => [b.kind, b.character, b.paren, b.text]))]);
 }
 
 export function epStageStatus(d: EpisodeData, stage: EpStage, seriesMark: string): StageStatus {
   const mark = d.approved[stage];
   if (mark) return mark === epBasis(d, stage, seriesMark) ? "approved" : "recheck";
-  const started = stage === "scenes" ? d.scenes.length > 0 : d.scenes.some((sc) => sc.blocks.length > 0);
+  const started = stage === "scenes" ? d.scenes.length > 0 : stage === "script" ? d.scenes.some((sc) => sc.blocks.length > 0) : d.scenes.some((sc) => sc.shots.length > 0);
   return started ? "draft" : "empty";
 }
 
@@ -499,6 +542,16 @@ export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string
     const planned = episodePlannedSeconds(d);
     if (d.scenes.length && target && Math.abs(planned - target) > target * 0.25)
       out.push(`씬 길이의 합이 ${fmtSeconds(planned)}로, 회차 길이 ${fmtSeconds(target)}와 25% 넘게 차이 납니다.`);
+  } else if (stage === "shots") {
+    if (epStageStatus(d, "script", seriesMark) !== "approved") out.push("먼저 대본을 승인하세요.");
+    d.scenes.forEach((sc, i) => {
+      if (!sc.shots.length) out.push(`S#${i + 1}: 쇼트가 없습니다.`);
+      sc.shots.forEach((sh, k) => {
+        if (!sh.description.trim()) out.push(`${shotCode(i, k)}: 쇼트 설명을 적으세요.`);
+      });
+    });
+    const sec = episodeShotSeconds(d);
+    if (sec && target && Math.abs(sec - target) > target * 0.3) out.push(`쇼트 길이의 합이 ${fmtSeconds(sec)}로, 회차 길이 ${fmtSeconds(target)}와 30% 넘게 차이 납니다.`);
   } else {
     if (epStageStatus(d, "scenes", seriesMark) !== "approved") out.push("먼저 씬 구성을 승인하세요.");
     d.scenes.forEach((sc, i) => {
@@ -513,14 +566,16 @@ export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string
 }
 
 function epProgress(d: EpisodeData): EpisodeData {
-  const through = d.approved.scenes ? (d.approved.script ? 1 : 0) : -1;
-  return { ...d, approvedThrough: through, currentStep: Math.min(1, through + 1) };
+  const through = d.approved.scenes ? (d.approved.script ? (d.approved.shots ? 2 : 1) : 0) : -1;
+  return { ...d, approvedThrough: through, currentStep: Math.min(2, through + 1) };
 }
 export function approveEpStage(d: EpisodeData, stage: EpStage, seriesMark: string): EpisodeData {
   return epProgress({ ...d, approved: { ...d.approved, [stage]: epBasis(d, stage, seriesMark) } });
 }
-export function editEpStage(d: EpisodeData, stage: EpStage, fn: (d: EpisodeData) => EpisodeData): EpisodeData {
+/** `board`: the 콘티 and its dummies — changing them re-opens nothing. */
+export function editEpStage(d: EpisodeData, stage: EpStage | "board", fn: (d: EpisodeData) => EpisodeData): EpisodeData {
   const next = fn(d);
+  if (stage === "board") return next;
   return epProgress(next.approved[stage] ? { ...next, approved: { ...next.approved, [stage]: "" } } : next);
 }
 

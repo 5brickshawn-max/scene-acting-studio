@@ -155,7 +155,7 @@ export function SeriesEditor(props: {
             </button>
           </div>
           <p className="text-[13px] text-muted">
-            다음 업데이트: 스토리보드 · 영상 · 편집
+            다음 업데이트: 영상 프롬프트 · 영상 · 편집
           </p>
         </nav>
         <div className="min-w-0 space-y-4">
@@ -233,7 +233,7 @@ function LengthFields({ doc }: { doc: SeriesDoc }) {
   );
 }
 
-const EP_STEP = ["씬 구성", "대본", "대본 승인됨"];
+const EP_STEP = ["씬 구성", "대본", "쇼트 분할", "쇼트 분할 승인됨"];
 
 function EpisodesPanel({ doc, rows, go }: { doc: SeriesDoc; rows: EpisodeRow[]; go: (v: View) => void }) {
   const { canEdit, workspaceId, projectId } = usePlan();
@@ -286,7 +286,7 @@ function EpisodesPanel({ doc, rows, go }: { doc: SeriesDoc; rows: EpisodeRow[]; 
             <li key={i} className="p-4 flex flex-wrap items-center gap-4">
               <span className="grid place-items-center size-10 rounded-full bg-[#26301f] text-white font-bold shrink-0">{i + 1}</span>
               <div className="flex-1 min-w-[160px] font-semibold">{i + 1}화</div>
-              <span className={`pill ${row ? (row.approvedThrough >= 1 ? "pill-ok" : "pill-accent") : ""}`}>{row ? EP_STEP[Math.min(2, row.approvedThrough + 1)] + (row.approvedThrough >= 1 ? "" : " 작업 중") : "시작 전"}</span>
+              <span className={`pill ${row ? (row.approvedThrough >= 2 ? "pill-ok" : "pill-accent") : ""}`}>{row ? EP_STEP[Math.min(3, row.approvedThrough + 1)] + (row.approvedThrough >= 2 ? "" : " 작업 중") : "시작 전"}</span>
               {slot?.projectId ? (
                 <Link className="btn btn-sm btn-primary" href={`/projects/${slot.projectId}`}>
                   열기

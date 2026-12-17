@@ -185,6 +185,17 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
       src.trim() ? "원고에 이 회차의 내용이 있으면 원고의 씬 순서와 사건을 그대로 따르세요." : ""
     }${note(input)}`;
   const ids = new Set(input.sceneIds ?? ep.scenes.map((sc) => sc.id));
+  if (kind === "ep_shots") {
+    const asked = ep.scenes.map((sc, i) => ({ sc, i })).filter(({ sc }) => ids.has(sc.id) && sc.blocks.length);
+    if (!asked.length) throw new Error("쇼트로 나눌 대본이 없습니다. 먼저 이 씬의 대본을 쓰세요.");
+    const scripts = asked
+      .map(({ sc, i }) => `${sceneHeading(sc, i)} (${fmtSeconds(sc.seconds)})\n  씬 카드: ${sc.summary}\n${sc.blocks.map((b, k) => `  [${k + 1}] ${b.kind === "dialogue" ? `${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text}` : b.text}`).join("\n")}`)
+      .join("\n\n");
+    const props = d.assets.filter((a) => a.kind !== "location");
+    return `${head}\n\n[쇼트로 나눌 씬의 대본 — 블록마다 번호]\n${scripts}${props.length ? `\n\n[애셋(소품·의상) — 이름 그대로 씀]\n${list(props.map((a) => `${a.name}: ${a.description.slice(0, 80)}`))}` : ""}\n\n씬 ${asked
+      .map(({ i }) => `S#${i + 1}`)
+      .join(", ")}을 쇼트로 나누세요(답의 scene에는 이 번호를 그대로). 쇼트는 영상 모델에 보낼 한 컷입니다.\n- 대본의 모든 블록이 어느 쇼트엔가 들어가야 합니다(blocks). 지문 한 블록이 대략 한 쇼트이고, 짧은 대사 여럿은 한 쇼트로 묶거나 말하는 사람과 듣는 사람의 쇼트로 나눕니다.\n- 씬의 첫 쇼트는 장소와 인물의 자리가 보이는 넓은 쇼트로 시작하는 것이 기본입니다. 같은 인물을 같은 크기·같은 방향으로 연달아 잡지 마세요(점프컷). 감정이 올라가면 가까이, 상황이 바뀌면 넓게.\n- 쇼트 길이는 2~8초, 씬의 쇼트 길이 합은 씬 길이에 맞춥니다. 영상 모델은 한 쇼트에서 여러 동작을 잘 못 하니 한 쇼트에 동작 하나.\n- 화면비는 ${FORMAT_ASPECT[d.format]}입니다${d.format === "shorts" ? "(세로 화면: 인물 한두 명을 가까이 잡는 쇼트가 잘 맞고, 가로로 늘어선 여러 명은 담기 어렵습니다)" : ""}.\n\n[콘티 더미의 자리 — 좌표 규칙]\n단위는 미터. 바닥은 x(화면 오른쪽 +), z(카메라 쪽 +) 평면이고 무대는 x, z 모두 -6~6 안에 둡니다. rot은 바라보는 방향(도): 0은 +z(카메라 쪽), 90은 +x, -90은 -x, 180은 -z. 마주 보는 두 사람은 1~1.5m 떨어뜨려 서로를 향하게(예: 왼쪽 사람 x -0.7 rot 90, 오른쪽 사람 x 0.7 rot -90). 인물끼리, 인물과 세트가 겹치지 않게 하세요. bearing은 찍히는 인물에서 본 카메라의 방향입니다: 한 씬 안에서는 카메라가 늘 +z 쪽(-80~80)에 머물러 180도 선을 넘지 않게 하고, 말하는 사람을 잡을 때는 그 사람의 얼굴이 보이는 쪽으로 돌립니다.${note(input)}`;
+  }
   const cards = ep.scenes
     .map((sc, i) => `${sceneHeading(sc, i)} (${fmtSeconds(sc.seconds)})${ids.has(sc.id) ? " ← 이번에 쓸 씬" : sc.blocks.length ? " (이미 씀)" : ""}\n  ${sc.summary}`)
     .join("\n");

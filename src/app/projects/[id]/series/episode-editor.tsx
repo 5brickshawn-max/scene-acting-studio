@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JobView } from "@/lib/types";
 import {
   EP_STAGE_LABEL,
+  EP_STAGES,
   INT_EXT,
   STAGES,
   STAGE_LABEL,
@@ -13,6 +14,7 @@ import {
   epStageIssues,
   epStageStatus,
   episodePlannedSeconds,
+  episodeShotCount,
   episodeScriptSeconds,
   fmtSeconds,
   newId,
@@ -27,15 +29,17 @@ import {
   type Scene,
   type SeriesData,
 } from "@/lib/series/model";
-import { applyEpisodeJob, nextScriptBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
+import { applyEpisodeJob, nextScriptBatch, nextShotBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
 import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
+import { ShotsStage } from "./shots-stage";
 import { AiButton, NO_ASSETS, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
 
-type EpDoc = Doc<EpisodeData, EpStage>;
-const OPS = { parse: parseEpisode, reopen: (d: EpisodeData, stage: EpStage) => editEpStage(d, stage, (x) => x) };
+type EpEdit = EpStage | "board";
+type EpDoc = Doc<EpisodeData, EpEdit>;
+const OPS = { parse: parseEpisode, reopen: (d: EpisodeData, stage: EpEdit) => editEpStage(d, stage, (x) => x) };
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
 
 export function EpisodeEditor(props: {
@@ -53,9 +57,9 @@ export function EpisodeEditor(props: {
   /** where this episode stands in the series plan now (0 = no longer in the plan) */
   number: number;
 }) {
-  const doc = useDoc<EpisodeData, EpStage>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
+  const doc = useDoc<EpisodeData, EpEdit>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
-  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.scenes ? "script" : "scenes"));
+  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
   const { series, number } = props;
@@ -69,15 +73,16 @@ export function EpisodeEditor(props: {
     },
     [doc, jobs],
   );
-  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply: applyEpisodeJob });
+  const apply = useCallback((x: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT) => applyEpisodeJob(x, kind, output, input, series), [series]);
+  useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply });
 
-  // "빈 씬 모두 쓰기": one request writes about three minutes of screen time; the next goes out when its answer is in
-  const [chain, setChainState] = useState(false);
+  // "빈 씬 모두 쓰기 / 나누기": one request does a few minutes of screen time; the next goes out when its answer is in
+  const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots">("");
   const sending = useRef(false);
   /** the jobs that were already there when the run started: an older failure does not stop a new run */
   const before = useRef(new Set<string>());
   const setChain = useCallback(
-    (on: boolean) => {
+    (on: "" | "ep_script" | "ep_shots") => {
       if (on) before.current = new Set(jobs.jobs.map((j) => j.id));
       setChainState(on);
     },
@@ -85,15 +90,15 @@ export function EpisodeEditor(props: {
   );
   useEffect(() => {
     if (!chain || sending.current) return;
-    const scriptJobs = jobs.jobs.filter((j) => j.kind === "ep_script");
-    if (scriptJobs.some((j) => active(j) || (j.status === "done" && j.applied_version === null))) return;
-    if (scriptJobs[0]?.status === "failed" && !before.current.has(scriptJobs[0].id)) return setChainState(false);
-    const batch = nextScriptBatch(doc.data);
-    if (!batch.length) return setChainState(false);
+    const mine = jobs.jobs.filter((j) => j.kind === chain);
+    if (mine.some((j) => active(j) || (j.status === "done" && j.applied_version === null))) return;
+    if (mine[0]?.status === "failed" && !before.current.has(mine[0].id)) return setChainState("");
+    const batch = chain === "ep_script" ? nextScriptBatch(doc.data) : nextShotBatch(doc.data);
+    if (!batch.length) return setChainState("");
     sending.current = true;
-    void ask("ep_script", { sceneIds: batch }).then((id) => {
+    void ask(chain, { sceneIds: batch }).then((id) => {
       sending.current = false;
-      if (!id) setChainState(false);
+      if (!id) setChainState("");
     });
   }, [chain, jobs.jobs, doc.data, ask]);
 
@@ -118,7 +123,7 @@ export function EpisodeEditor(props: {
       <DocHeader
         back={{ href: `/projects/${props.seriesId}`, label: "← 작품으로" }}
         title={`${series.title || "작품"} · ${number || d.number}화`}
-        sub={`회차 길이 ${fmtSeconds(series.episodeSeconds)} · 씬 ${d.scenes.length}개 · 대본 예상 ${fmtSeconds(episodeScriptSeconds(d))}`}
+        sub={`회차 길이 ${fmtSeconds(series.episodeSeconds)} · 씬 ${d.scenes.length}개 · 대본 예상 ${fmtSeconds(episodeScriptSeconds(d))} · 쇼트 ${episodeShotCount(d)}개`}
         status={doc.status}
         version={doc.version}
         running={running}
@@ -133,7 +138,7 @@ export function EpisodeEditor(props: {
         )}
         <nav aria-label="회차 단계">
           <ol className="flex gap-2">
-            {(["scenes", "script"] as const).map((s, i) => (
+            {EP_STAGES.map((s, i) => (
               <li key={s} className="flex-1">
                 <button
                   onClick={() => go(s)}
@@ -154,9 +159,14 @@ export function EpisodeEditor(props: {
             <ScenesStage doc={doc} target={series.episodeSeconds} count={series.episodeCount} hasSource={Boolean(series.source.projectId)} />
           </StageShell>
         )}
+        {view === "shots" && (
+          <StageShell {...shell("shots")} help="대본을 쇼트로 나눕니다. 쇼트는 영상 모델에 보낼 한 컷이고, 먼저 글과 설정(사이즈·앵글·움직임·렌즈·길이·나오는 인물)으로 정합니다. 콘티는 선택입니다.">
+            <ShotsStage doc={doc} series={series} chain={chain === "ep_shots"} setChain={(v) => setChain(v ? "ep_shots" : "")} />
+          </StageShell>
+        )}
         {view === "script" && (
-          <StageShell {...shell("script")} help="씬마다 지문과 대사를 씁니다. 지문 한 블록이 대략 한 컷이 됩니다. 예상 길이는 대사 1초에 다섯 글자쯤으로 어림한 값입니다.">
-            <ScriptStage doc={doc} cast={cast} chain={chain} setChain={setChain} title={`${series.title} ${number || d.number}화`.trim()} />
+          <StageShell {...shell("script")} next={{ label: "쇼트 분할", go: () => go("shots") }} help="씬마다 지문과 대사를 씁니다. 지문 한 블록이 대략 한 컷이 됩니다. 예상 길이는 대사 1초에 다섯 글자쯤으로 어림한 값입니다.">
+            <ScriptStage doc={doc} cast={cast} chain={chain === "ep_script"} setChain={(v) => setChain(v ? "ep_script" : "")} title={`${series.title} ${number || d.number}화`.trim()} />
           </StageShell>
         )}
       </main>
@@ -258,7 +268,7 @@ function ScenesStage({ doc, target, count, hasSource }: { doc: EpDoc; target: nu
         ))}
       </ol>
       {canEdit && d.scenes.length < 80 && (
-        <button className="btn" onClick={() => set((x) => ({ ...x, scenes: [...x.scenes, { id: newId(), intExt: "INT", place: "", time: "", summary: "", seconds: 0, blocks: [] }] }))}>
+        <button className="btn" onClick={() => set((x) => ({ ...x, scenes: [...x.scenes, { id: newId(), intExt: "INT", place: "", time: "", summary: "", seconds: 0, blocks: [], shots: [], set: [] }] }))}>
           + 씬 더하기
         </button>
       )}

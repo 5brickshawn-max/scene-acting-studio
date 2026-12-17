@@ -14,13 +14,19 @@ import {
   editEpStage,
   editStage,
   newId,
+  FORMAT_ASPECT,
+  MAX_SET_PROPS,
+  MAX_SHOTS,
+  ShotSchema,
   type Block,
   type EpisodeData,
   type SeriesData,
+  type Shot,
 } from "./model";
+import { BODY_KEYS, FigSchema, POSES, PROP_KEYS, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES, actorsOf, aspectOf, nearestLens, planCam, type Dummies, type Fig } from "./board";
 
 export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets"] as const;
-export const EPISODE_JOBS = ["ep_scenes", "ep_script"] as const;
+export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
 export const isPlanJob = (k: string): k is PlanJob => (PLAN_JOBS as readonly string[]).includes(k);
@@ -38,6 +44,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   sx_assets: "애셋 뽑기",
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
+  ep_shots: "쇼트 분할",
 };
 
 /** What a job's request carries besides its kind. */
@@ -46,7 +53,7 @@ export const PlanInput = z.object({
   instruction: z.string().max(2000).optional(),
   /** sx_ideas, sx_loglines: how many candidates */
   count: z.number().int().min(1).max(6).optional(),
-  /** ep_script: the scenes to write (ids), in order */
+  /** ep_script, ep_shots: the scenes to write (ids), in order */
   sceneIds: z.array(z.string().max(64)).max(40).optional(),
   /** sx_char_look: whose reference pictures to read */
   characterId: z.string().max(64).optional(),
@@ -147,6 +154,53 @@ export const PLAN_OUT = {
         name: z.string().describe("이름 — 장소는 씬 제목에 쓰인 장소 이름 그대로, 소품·의상은 대본이 부르는 이름"),
         description: z.string().describe("모습(한국어, 2~4문장): 그림으로 그릴 수 있게 형태·색·재질·크기, 장소는 공간의 구조와 빛까지. 세계관의 ‘모습’과 어긋나지 않게"),
         character: z.string().describe("의상: 입는 인물의 이름(캐릭터 목록의 이름 그대로). 장소·소품은 빈 문자열"),
+      }),
+    ),
+  }),
+  ep_shots: z.object({
+    cast: z
+      .array(
+        z.object({
+          name: z.string().describe("캐릭터 이름 (캐릭터 목록 그대로)"),
+          body: z.enum(BODY_KEYS).describe("콘티 더미의 체형: adult 성인 · child 아이 · giant 거구 · quad 네발 동물 · blob 작은 생물·덩어리(요정, 인형, 슬라임)"),
+          scale: z.number().describe("크기 배율. 보통 1, 손바닥만 한 요정 0.15, 큰 괴수 3"),
+        }),
+      )
+      .describe("이번 씬들에 나오는 캐릭터마다 한 번"),
+    scenes: z.array(
+      z.object({
+        scene: z.number().int().describe("씬 번호 (요청에 적힌 번호 그대로)"),
+        set: z
+          .array(
+            z.object({
+              type: z.enum(PROP_KEYS).describe("wall 벽 · door 문 · window 창 · table 테이블 · chair 의자 · sofa 소파 · bed 침대 · box 박스(다른 큰 물건 대신) · tree 나무 · car 탈것"),
+              label: z.string().describe("이 씬에서 무엇인지 (예: 텐트, 우물). 없으면 빈 문자열"),
+              x: z.number(),
+              z: z.number(),
+              rot: z.number().describe("놓인 방향(도)"),
+            }),
+          )
+          .describe("세트: 인물의 위치를 읽는 데 필요한 큰 것만 0~6개"),
+        staging: z
+          .array(z.object({ name: z.string().describe("캐릭터 이름"), x: z.number(), z: z.number(), rot: z.number().describe("바라보는 방향(도)"), pose: z.enum(POSES) }))
+          .describe("씬이 시작할 때 이 씬에 나오는 인물 전부의 자리"),
+        shots: z.array(
+          z.object({
+            size: z.enum(SHOT_SIZES).describe("EWS 익스트림 롱 · WS 롱 · FS 풀 · MS 미디엄 · MCU 바스트 · CU 클로즈업 · ECU 익스트림 클로즈업"),
+            angle: z.enum(SHOT_ANGLES).describe("eye 눈높이 · low 로우 · high 하이 · top 부감 · ots 어깨 너머 · pov 시점"),
+            move: z.enum(SHOT_MOVES).describe("static 고정 · push_in · pull_out · pan · tilt · tracking 따라가기 · orbit · crane · handheld"),
+            lens: z.number().describe("렌즈(mm): 18 24 35 50 85 중 하나"),
+            seconds: z.number().describe("쇼트 길이(초). 대사가 있으면 대사를 다 말할 수 있는 길이"),
+            description: z.string().describe("이 쇼트에서 화면에 보이는 것과 일어나는 일 (한국어 한두 문장, 카메라 용어 없이)"),
+            characters: z.array(z.string()).describe("화면에 나오는 캐릭터 이름 (ots·pov는 찍히는 인물을 먼저)"),
+            assets: z.array(z.string()).describe("이 쇼트에서 중요한 소품·의상 이름 (애셋 목록 그대로). 없으면 빈 배열"),
+            blocks: z.array(z.number().int()).describe("이 쇼트가 맡는 대본 블록 번호들"),
+            bearing: z.number().describe("찍히는 인물에서 본 카메라의 방향(도): 0이면 +z 쪽에서 봄. 한 씬 안에서는 -80~80"),
+            moved: z
+              .array(z.object({ name: z.string(), x: z.number(), z: z.number(), rot: z.number(), pose: z.enum(POSES) }))
+              .describe("이 쇼트에서 자리·방향·포즈가 앞 쇼트와 달라진 인물만. 없으면 빈 배열"),
+          }),
+        ),
       }),
     ),
   }),
@@ -264,7 +318,83 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, in
   }
 }
 
-export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT = {}): EpisodeData {
+/** Dummies standing on each other are moved apart (the AI places people by eye). */
+function spread(figs: Fig[]): Fig[] {
+  const out = figs.map((f) => ({ ...f }));
+  for (let pass = 0; pass < 4; pass++)
+    for (let i = 0; i < out.length; i++)
+      for (let k = i + 1; k < out.length; k++) {
+        const dx = out[k].x - out[i].x, dz = out[k].z - out[i].z, dist = Math.hypot(dx, dz);
+        if (dist >= 0.6) continue;
+        const ux = dist > 0.01 ? dx / dist : 1, uz = dist > 0.01 ? dz / dist : 0, push = (0.6 - dist) / 2;
+        out[i].x -= ux * push;
+        out[i].z -= uz * push;
+        out[k].x += ux * push;
+        out[k].z += uz * push;
+      }
+  return out;
+}
+
+/** `series`: the episode's series (names to ids, the frame's shape) — needed by ep_shots only. */
+export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT = {}, series?: SeriesData): EpisodeData {
+  if (kind === "ep_shots") {
+    const o = PLAN_OUT.ep_shots.parse(output);
+    const asked = new Set(input.sceneIds ?? d.scenes.map((sc) => sc.id));
+    const byNumber = new Map(o.scenes.map((sc) => [sc.scene, sc]));
+    const norm = (v: string) => v.replace(/\s+/g, "").toLowerCase();
+    const chars = new Map((series?.characters ?? []).filter((c) => c.name.trim()).map((c) => [norm(c.name), c.id]));
+    const assets = new Map((series?.assets ?? []).filter((a) => a.kind !== "location").map((a) => [norm(a.name), a.id]));
+    const cast = (series?.characters ?? []).map((c) => ({ id: c.id, name: c.name, text: `${c.intro} ${c.appearance}` }));
+    const aspect = aspectOf(series ? FORMAT_ASPECT[series.format] : "16:9");
+    const dummies: Dummies = { ...d.dummies };
+    for (const c of o.cast) {
+      const id = chars.get(norm(c.name));
+      if (id && !dummies[id]) dummies[id] = { body: c.body, scale: Math.max(0.05, Math.min(30, c.scale || 1)) };
+    }
+    const fig = (f: { name: string; x: number; z: number; rot: number; pose: Fig["pose"] }): Fig | null => {
+      const id = chars.get(norm(f.name));
+      return id ? FigSchema.parse({ id, x: Math.max(-12, Math.min(12, f.x)), z: Math.max(-12, Math.min(12, f.z)), rot: ((((f.rot + 180) % 360) + 360) % 360) - 180, pose: f.pose }) : null;
+    };
+    return editEpStage({ ...d, dummies }, "shots", (x) => ({
+      ...x,
+      scenes: x.scenes.map((sc, i) => {
+        const got = byNumber.get(i + 1);
+        if (!got || !asked.has(sc.id) || !got.shots.length) return sc;
+        let figs: Fig[] = [];
+        const put = (f: Fig | null) => {
+          if (f) figs = [...figs.filter((k) => k.id !== f.id), f];
+        };
+        got.staging.forEach((f) => put(fig(f)));
+        const shots = got.shots.slice(0, MAX_SHOTS).map((sh): Shot => {
+          sh.moved.forEach((f) => put(fig(f)));
+          const characterIds = [...new Set(sh.characters.map((n) => chars.get(norm(n))).filter((v): v is string => Boolean(v)))].slice(0, 12);
+          // someone the shot names but the staging forgot still gets a place
+          characterIds.filter((id) => !figs.some((f) => f.id === id)).forEach((id, n) => put(FigSchema.parse({ id, x: figs.length * 1.1 + n, z: 0 })));
+          figs = spread(figs).slice(0, 12);
+          const lens = nearestLens(sh.lens);
+          const wide = sh.size === "EWS" || sh.size === "WS";
+          const focus = wide ? [] : sh.angle === "ots" || sh.angle === "pov" ? characterIds.slice(0, 1) : characterIds;
+          const bearing = Math.max(-180, Math.min(180, sh.bearing || 0));
+          const board = figs.length ? { figs, cam: planCam(actorsOf(figs, cast, dummies), { size: sh.size, angle: sh.angle, lens, focus, bearing }, aspect) } : null;
+          return ShotSchema.parse({
+            id: newId(),
+            size: sh.size,
+            angle: sh.angle,
+            move: sh.move,
+            lens,
+            seconds: Math.max(0.5, Math.min(60, Math.round((sh.seconds || 3) * 2) / 2)),
+            description: clip(sh.description, 800),
+            characterIds,
+            assetIds: [...new Set(sh.assets.map((n) => assets.get(norm(n))).filter((v): v is string => Boolean(v)))].slice(0, 12),
+            blockIds: [...new Set(sh.blocks.map((n) => sc.blocks[n - 1]?.id).filter((v): v is string => Boolean(v)))].slice(0, 40),
+            board,
+          });
+        });
+        const set = got.set.slice(0, MAX_SET_PROPS).map((p) => PropSchema.parse({ id: newId(), type: p.type, label: clip(p.label, 30), x: Math.max(-14, Math.min(14, p.x)), z: Math.max(-14, Math.min(14, p.z)), rot: p.rot, s: 1 }));
+        return { ...sc, shots, set };
+      }),
+    }));
+  }
   if (kind === "ep_scenes") {
     const o = PLAN_OUT.ep_scenes.parse(output);
     return editEpStage(d, "scenes", (x) => ({
@@ -277,6 +407,8 @@ export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, 
         summary: clip(sc.summary, 1200),
         seconds: Math.max(0, Math.round(sc.seconds)),
         blocks: [],
+        shots: [],
+        set: [],
       })),
     }));
   }
@@ -313,6 +445,18 @@ export function nextScriptBatch(d: EpisodeData, ids?: string[]): string[] {
   let sec = 0;
   for (const sc of todo) {
     if (out.length && (sec + sc.seconds > 180 || out.length >= 6)) break;
+    out.push(sc.id);
+    sec += sc.seconds;
+  }
+  return out;
+}
+
+/** Scenes to split into shots in one request: about two minutes of screen time, at most four scenes. */
+export function nextShotBatch(d: EpisodeData): string[] {
+  const out: string[] = [];
+  let sec = 0;
+  for (const sc of d.scenes.filter((x) => x.blocks.length && !x.shots.length)) {
+    if (out.length && (sec + sc.seconds > 120 || out.length >= 4)) break;
     out.push(sc.id);
     sec += sc.seconds;
   }
