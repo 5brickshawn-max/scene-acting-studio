@@ -130,6 +130,30 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
   }
 }
 
+/** What the asset list is drawn from: every written episode's scenes (headings, cards, script), within a size the request can carry. */
+function episodesDigest(eps: { number: number; data: EpisodeData }[]): string {
+  const out: string[] = [];
+  let left = 60_000;
+  for (const { number, data } of eps) {
+    const text = `[${number}화]\n${data.scenes
+      .map((sc, i) => `${sceneHeading(sc, i)}\n  ${sc.summary}${sc.blocks.length ? `\n${sc.blocks.map((b) => (b.kind === "dialogue" ? `  ${b.character}: ${b.text}` : `  ${b.text}`)).join("\n")}` : ""}`)
+      .join("\n")}`;
+    if (text.length > left) break;
+    left -= text.length;
+    out.push(text);
+  }
+  return out.join("\n\n");
+}
+
+function assetsRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[], input: PlanInputT): string {
+  const digest = episodesDigest(eps.filter((e) => e.data.scenes.length));
+  return `${seriesContext(d, "all")}${digest ? `\n\n[지금까지 쓴 회차의 씬과 대본]\n${digest}` : ""}${
+    d.assets.length ? `\n\n[이미 있는 애셋 — 다시 내지 않음]\n${list(d.assets.map((a) => `${a.kind} ${a.name}`))}` : ""
+  }\n\n이 작품에 필요한 애셋을 뽑으세요: 장소(location), 소품(prop), 의상(costume). 애셋마다 그림을 한 번 그려 두고 스토리보드와 영상에서 계속 다시 씁니다.\n- 장소: ${
+    digest ? "씬 제목에 나온 장소를 빠짐없이, 이름은 씬 제목에 쓰인 그대로. 같은 장소가 실내·실외나 낮·밤으로 나뉘어도 하나로 냅니다(모습에 차이를 적음)." : "아직 쓴 회차가 없으니 시놉시스와 세계관에서 주 무대가 될 장소를 냅니다."
+  }\n- 소품: 이야기에서 역할이 있고 두 번 이상 나오거나 클로즈업될 물건만(탈것 포함). 배경에 묻히는 물건은 내지 않습니다.\n- 의상: 캐릭터의 기본 의상은 이미 있으니, 갈아입는 옷(잠옷, 우비, 변장)만 냅니다.\n모습은 세계관의 ‘모습’과 스타일에 어긋나지 않게, 그림으로 그릴 수 있게 구체적으로 쓰세요. 꼭 필요한 것만: 장소는 많아도 12곳, 소품은 12개 안쪽.${note(input)}`;
+}
+
 /** The pictures a job reads (labelled, in order). */
 function seriesPictures(kind: PlanJob, d: SeriesData, input: PlanInputT) {
   if (kind === "sx_style") return { items: d.style.refAssetIds.map((id, i) => ({ assetId: id, label: `[화풍 참고 그림 ${i + 1} — 그리는 방식만 참고]` })), side: 1568 };
@@ -194,7 +218,11 @@ export async function runPlanJob(jobId: string) {
       if (read.recovered || kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
       src = await sourceText(read.data);
       if (kind === "sx_scenario" && !src.trim()) throw new Error("시나리오 원고가 없습니다. 원고를 올린 뒤 다시 시도하세요.");
-      text = seriesRequest(kind, read.data, src, job.input ?? {});
+      if (kind === "sx_assets") {
+        const slots = read.data.episodes.slice(0, read.data.episodeCount);
+        const eps = await Promise.all(slots.map(async (e, i) => ({ number: i + 1, data: e.projectId ? readEpisode(await currentData(e.projectId)).data : null })));
+        text = assetsRequest(read.data, eps.filter((e): e is { number: number; data: EpisodeData } => Boolean(e.data)), job.input ?? {});
+      } else text = seriesRequest(kind, read.data, src, job.input ?? {});
       const pics = seriesPictures(kind, read.data, job.input ?? {});
       pictures = await imageBlocks(pics.items, pics.side);
       if (pics.items.length && !pictures.length) throw new Error("참고 그림을 읽지 못했습니다. 그림 파일(JPG·PNG·WebP)인지 확인하고 다시 올려 보세요.");

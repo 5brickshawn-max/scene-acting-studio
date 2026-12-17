@@ -17,6 +17,8 @@ import {
   newId,
   parseSeries,
   readSeries,
+  addAssetPicture,
+  setVoiceSample,
   addCharacterPicture,
   addStyleSample,
   seriesAssetIds,
@@ -28,7 +30,9 @@ import {
 import { applyEpisodeJob, applySeriesJob, nextScriptBatch, PLAN_OUT } from "@/lib/series/jobs";
 import { docxText, fileText } from "@/lib/series/import-text";
 import { seriesContext } from "@/lib/series/run";
-import { characterPrompt, seriesPlan, styleSamplePrompt } from "@/lib/higgsfield/series-plan";
+import { assetPrompt, characterPrompt, seriesPlan, styleSamplePrompt, voiceRequest } from "@/lib/higgsfield/series-plan";
+import { parseVoices } from "@/lib/higgsfield/voices";
+import { creditsIn } from "@/lib/higgsfield/gen";
 import { createProjectData } from "@/lib/domain/project";
 
 /** 시리즈 애니메이션 제작 (2026-12-17): idea → logline → world → plan → characters, then every episode's scenes and script. */
@@ -190,7 +194,7 @@ describe("회차: 씬 구성과 대본", () => {
   });
 
   it("every job has an answer shape", () => {
-    expect(Object.keys(PLAN_OUT).sort()).toEqual(["ep_scenes", "ep_script", "sx_char_look", "sx_characters", "sx_ideas", "sx_loglines", "sx_plan", "sx_scenario", "sx_style", "sx_world", "sx_world_look"]);
+    expect(Object.keys(PLAN_OUT).sort()).toEqual(["ep_scenes", "ep_script", "sx_assets", "sx_char_look", "sx_characters", "sx_ideas", "sx_loglines", "sx_plan", "sx_scenario", "sx_style", "sx_world", "sx_world_look"]);
   });
 });
 
@@ -280,6 +284,93 @@ describe("비주얼: 스타일, 참고 그림, 캐릭터 그림", () => {
     expect(() => seriesPlan({ target: "sx_style", model: "nope" }, d)).toThrow("지원하지 않는 이미지 모델입니다.");
     // the style and the adopted sample reach the later stages' AI
     expect(seriesContext(d, "all")).toContain("[스타일(화풍)]\n굵은 외곽선과 파스텔 평면 채색\n스타일 프롬프트: 2D cel animation");
+  });
+});
+
+describe("애셋과 목소리", () => {
+  const drawn = () => {
+    let d = approveAll(planned());
+    d = applySeriesJob(d, "sx_assets", {
+      items: [
+        { kind: "location", name: "숲속 캠핑장", description: "전나무에 둘러싸인 작은 공터, 주황색 텐트 하나", character: "" },
+        { kind: "prop", name: "유리 랜턴", description: "손바닥만 한 파란 유리 랜턴", character: "" },
+        { kind: "costume", name: "노란 잠옷", description: "별무늬 노란 잠옷", character: "하나" },
+      ],
+    });
+    return d;
+  };
+
+  it("assets are a library: the AI's list only adds, pictures become candidates, and no approval changes", () => {
+    let d = drawn();
+    expect(d.assets.map((a) => [a.kind, a.name])).toEqual([["location", "숲속 캠핑장"], ["prop", "유리 랜턴"], ["costume", "노란 잠옷"]]);
+    expect(d.assets[2].characterId).toBe(d.characters[0].id);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
+    const camp = d.assets[0].id;
+    d = { ...d, assets: d.assets.map((a) => (a.id === camp ? { ...a, description: "팀이 고친 모습" } : a.kind === "prop" ? { ...a, description: "" } : a)) };
+    d = addAssetPicture(addAssetPicture(d, camp, "a1"), camp, "a2");
+    expect([d.assets[0].imageAssetId, d.assets[0].images]).toEqual(["a1", ["a2", "a1"]]);
+    // asked again after more episodes: the same names are not repeated (spacing aside), an empty description is filled, new ones are added
+    d = applySeriesJob(d, "sx_assets", {
+      items: [
+        { kind: "location", name: "숲속  캠핑장", description: "다른 설명", character: "" },
+        { kind: "prop", name: "유리 랜턴", description: "다시 쓴 랜턴", character: "" },
+        { kind: "location", name: "유리 공방", description: "가마가 있는 작업실", character: "" },
+      ],
+    });
+    expect(d.assets.map((a) => a.name)).toEqual(["숲속 캠핑장", "유리 랜턴", "노란 잠옷", "유리 공방"]);
+    expect([d.assets[0].description, d.assets[0].imageAssetId, d.assets[1].description]).toEqual(["팀이 고친 모습", "a1", "다시 쓴 랜턴"]);
+    expect(addAssetPicture(d, "gone", "x")).toBe(d);
+    expect(seriesAssetIds(d)).toEqual(["a1", "a2"]);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
+  });
+
+  it("each kind of asset is drawn its own way, in the series' style", () => {
+    let d = drawn();
+    const hana = d.characters[0].id;
+    d = { ...d, world: { ...d.world, refAssetIds: ["w1", "w2", "w3"] }, style: { ...d.style, sampleAssetId: "s1" }, characters: d.characters.map((c) => (c.id === hana ? { ...c, imageAssetId: "p1" } : c)) };
+    d = { ...d, assets: d.assets.map((a) => (a.kind === "location" ? { ...a, refAssetIds: ["l1"] } : a)) };
+    const [camp, lantern, pajamas] = d.assets.map((a) => assetPrompt(d, a.id));
+    expect([camp.aspect, camp.references]).toEqual(["16:9", ["s1", "l1", "w1", "w2"]]);
+    expect(camp.prompt).toContain("Location: 숲속 캠핑장 — 전나무에 둘러싸인 작은 공터, 주황색 텐트 하나");
+    expect(camp.prompt).toContain("Image reference 1: the series' style sample.");
+    expect(camp.prompt).toContain("Image reference 2: the team's design references for this place.");
+    expect(camp.prompt).toContain("Image references 3-4: design references for this world's architecture and props.");
+    expect(camp.prompt).toContain("EMPTY set: no people, no characters, no animals.");
+    expect([lantern.aspect, lantern.references]).toEqual(["1:1", ["s1"]]);
+    expect(lantern.prompt).toContain("ONE object, whole and centred");
+    // a costume is drawn on its wearer: the 기준 그림 comes first
+    expect([pajamas.aspect, pajamas.references]).toEqual(["3:4", ["p1", "s1"]]);
+    expect(pajamas.prompt).toContain("Image reference 1: the character who wears it. Keep the face, hair and body exactly; change only the clothes.");
+    expect(pajamas.prompt).toContain("Costume to wear: 노란 잠옷 — 별무늬 노란 잠옷");
+    const plan = seriesPlan({ target: "sx_asset", model: "nano_banana_2_1", itemId: d.assets[0].id }, d);
+    expect([plan.kind, plan.items[0].label, plan.items[0].meta.itemId]).toEqual(["hf_sx_asset", "숲속 캠핑장 애셋 그림 · Nano Banana 2.1 · 1K", d.assets[0].id]);
+    const bare = { ...d, style: { ...d.style, description: "", prompt: "", sampleAssetId: "" } };
+    expect(() => assetPrompt(bare, d.assets[0].id)).toThrow("먼저 스타일 단계에서 화풍을 정하세요");
+  });
+
+  it("a character's voice is picked and tried without touching approvals; a sample remembers its voice", () => {
+    let d = approveAll(planned());
+    const hana = d.characters[0].id;
+    expect(() => voiceRequest(d, hana)).toThrow("하나: 먼저 목소리를 고르세요.");
+    d = { ...d, characters: d.characters.map((c) => (c.id === hana ? { ...c, voiceId: "v-1", voiceType: "preset", voiceName: "Brielle" } : c)) };
+    expect(voiceRequest(d, hana)).toEqual({ name: "하나", line: "안녕, 나는 하나. 오늘은 무슨 일이 일어날까?", voiceId: "v-1", voiceType: "preset", voiceName: "Brielle" });
+    const plan = seriesPlan({ target: "sx_voice", characterId: hana }, d);
+    expect([plan.kind, plan.tool, plan.single]).toEqual(["hf_sx_voice", "generate_audio_batch", "generate_audio"]);
+    expect(plan.items[0].params).toEqual({ model: "seed_audio", prompt: "안녕, 나는 하나. 오늘은 무슨 일이 일어날까?", voice_type: "preset", voice_id: "v-1", format: "mp3" });
+    d = setVoiceSample(d, hana, "au1", "v-1");
+    expect([d.characters[0].voiceSampleAssetId, d.characters[0].voiceSampleOf]).toEqual(["au1", "v-1"]);
+    expect(STAGES.map((s) => stageStatus(d, s))).toEqual(Array(6).fill("approved"));
+    expect(seriesAssetIds(d)).toContain("au1");
+  });
+
+  it("reads the voice list and a price from whatever shape the answer has", () => {
+    expect(parseVoices({ voices: [{ voice_id: "a", voice_type: "element", name: "우리 성우", preview_url: "https://x/a.mp3" }, { id: "b", name: "Grady" }], next_cursor: "n2" })).toEqual({
+      voices: [{ id: "a", type: "element", name: "우리 성우", previewUrl: "https://x/a.mp3" }, { id: "b", type: "preset", name: "Grady", previewUrl: "" }],
+      next: "n2",
+    });
+    expect(parseVoices({ text: "2 voice(s):\n- Grady (voice_id=e2a2, voice_type=preset)\n- Ainsley (voice_id=731b, voice_type=preset)" }).voices.map((v) => [v.name, v.id])).toEqual([["Grady", "e2a2"], ["Ainsley", "731b"]]);
+    expect(parseVoices(null)).toEqual({ voices: [], next: "" });
+    expect([creditsIn({ cost: { credits: 2 } }), creditsIn({ credits: 0.5 }), creditsIn({ quote: { credits: 3 } }), creditsIn({ text: "Estimated cost: 1.5 credits" }), creditsIn({})]).toEqual([2, 0.5, 3, 1.5, null]);
   });
 });
 

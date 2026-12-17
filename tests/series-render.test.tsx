@@ -9,6 +9,7 @@ import { applySeriesJob } from "@/lib/series/jobs";
 import type { Jobs } from "@/app/projects/[id]/use-jobs";
 import { EpisodeEditor } from "@/app/projects/[id]/series/episode-editor";
 import { SeriesEditor } from "@/app/projects/[id]/series/series-editor";
+import { AssetsPanel } from "@/app/projects/[id]/series/assets-panel";
 import { approveEpStage, createEpisode, seriesBasis } from "@/lib/series/model";
 import { applyEpisodeJob } from "@/lib/series/jobs";
 
@@ -115,6 +116,35 @@ describe("series stage screens", () => {
     expect(reviewer).toContain("https://x/p1_p.jpg");
     expect(reviewer).not.toContain(">기준 그림으로<");
     expect(reviewer).not.toContain("+ 그림 올리기");
+  });
+
+  it("assets: the three kinds with their pictures; a character's voice with its sample", () => {
+    let d = applySeriesJob(work(), "sx_assets", { items: [{ kind: "location", name: "숲속 캠핑장", description: "전나무 공터", character: "" }, { kind: "costume", name: "노란 잠옷", description: "별무늬", character: "하나" }] });
+    const blank = render(work(), (doc) => <AssetsPanel doc={doc} />);
+    expect(blank).toContain("시놉시스에서 애셋 뽑기");
+    expect(blank).toContain("스타일 단계에서 화풍을 먼저 정해야 애셋 그림을 그릴 수 있습니다.");
+    expect(blank).toContain("+ 소품 더하기");
+    const pic = (id: string, mime = "image/png") => [id, { id, kind: "sheet", name: id, mime, sizeBytes: 1, width: 10, height: 10, projectId: "p", createdAt: "", url: `https://x/${id}.bin`, previewUrl: `https://x/${id}_p.jpg` }] as const;
+    const assets = new Map([pic("a1"), pic("a2"), pic("au1", "audio/mpeg")]) as PlanCtx["assets"];
+    d = { ...d, style: { ...d.style, description: "굵은 선" }, episodes: [{ id: "e1", title: "", summary: "", hook: "", projectId: "ep-1" }], assets: d.assets.map((a) => (a.kind === "location" ? { ...a, imageAssetId: "a1", images: ["a2", "a1"] } : a)) };
+    const html = render(d, (doc) => <AssetsPanel doc={doc} />, true, { assets });
+    expect(html).toContain("대본에서 애셋 더 뽑기");
+    expect(html).toContain("그림 후보 더 그리기");
+    expect(html.match(/사용 중/g)).toHaveLength(1);
+    expect(html.match(/>이 그림을 쓰기</g)).toHaveLength(1);
+    expect(html).toContain("입는 인물");
+    expect(html).toContain("하나의 기준 그림이 아직 없습니다.");
+
+    const hana = d.characters[0].id;
+    const unpicked = render(d, (doc) => <CharactersStage doc={doc} go={go} />, true, { assets });
+    expect(unpicked).toContain("목소리 고르기");
+    expect(unpicked).toContain("먼저 목소리를 고르세요.");
+    d = { ...d, characters: d.characters.map((c) => (c.id === hana ? { ...c, voiceId: "v2", voiceType: "preset", voiceName: "Brielle", voiceSampleAssetId: "au1", voiceSampleOf: "v1" } : c)) };
+    const voiced = render(d, (doc) => <CharactersStage doc={doc} go={go} />, true, { assets });
+    expect(voiced).toContain("고른 목소리: <b>Brielle</b>");
+    expect(voiced).toContain("목소리 샘플 다시 만들기");
+    expect(voiced).toContain('src="https://x/au1.bin"');
+    expect(voiced).toContain("이전에 고른 목소리의 샘플");
   });
 
   it("an approved stage offers the next one; one approved before an earlier change asks for another look; reviewers only read", () => {

@@ -37,10 +37,10 @@ export type GenSpec = SceneSpec | SeriesSpec;
 type Media = { assetId: string; role: string };
 type Item = { params: Record<string, unknown>; medias: Media[]; label: string; meta: Record<string, unknown> };
 export type Plan = {
-  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char";
+  kind: "hf_expr" | "hf_video" | "hf_frame" | "hf_scene" | "hf_sketch" | "hf_sx_style" | "hf_sx_char" | "hf_sx_asset" | "hf_sx_voice";
   step: number;
-  tool: "generate_image_batch" | "generate_video_batch";
-  single: "generate_image" | "generate_video";
+  tool: "generate_image_batch" | "generate_video_batch" | "generate_audio_batch";
+  single: "generate_image" | "generate_video" | "generate_audio";
   items: Item[];
   /** pad reference images to this shape (video output) so the model never stretches them */
   padTo?: VideoAspect;
@@ -311,15 +311,28 @@ export function indexedJobIds(res: unknown, count: number): (string | undefined)
   return out;
 }
 
+/** The price in a quote's answer: `cost.credits`, or the first `credits` number (or "N credits" in a text answer). */
+export function creditsIn(r: unknown): number | null {
+  const o = r as { cost?: { credits?: unknown }; credits?: unknown; text?: unknown } | null;
+  if (typeof o?.cost?.credits === "number") return o.cost.credits;
+  if (typeof o?.credits === "number") return o.credits;
+  const m = JSON.stringify(r ?? "").match(/"credits"\s*:\s*([0-9.]+)/) ?? (typeof o?.text === "string" ? o.text.match(/([0-9][0-9.,]*)\s*credits?/i) : null);
+  return m ? Number(m[1].replace(/,/g, "")) : null;
+}
+
 /** Cost preview. Spends nothing. */
 export async function quote(projectId: string, spec: GenSpec) {
   const { workspaceId, p } = await latestPlan(projectId, spec);
   const { s, conn } = await openSession(workspaceId);
   const { r, bal } = await withWorkspace(s, conn, async () => ({
-    r: await s.call<{ cost?: { credits?: number } }>(p.single, { params: { ...p.items[0].params, use_unlim: false, get_cost: true } }),
+    // speech has its own price tool (generate_audio takes no get_cost)
+    r:
+      p.single === "generate_audio"
+        ? await s.call<Record<string, unknown>>("estimate_audio_cost", { params: { ...p.items[0].params, use_unlim: false } })
+        : await s.call<Record<string, unknown>>(p.single, { params: { ...p.items[0].params, use_unlim: false, get_cost: true } }),
     bal: await s.call<{ credits?: number }>("balance", {}),
   }));
-  const each = r.cost?.credits ?? null;
+  const each = creditsIn(r);
   return {
     credits: each === null ? null : Math.round(each * p.items.length * 100) / 100,
     each,
@@ -400,7 +413,7 @@ function resultUrl(results: Record<string, unknown> | undefined, prefer: string[
 }
 
 const extOf = (mime: string) =>
-  mime.includes("mp4") ? "mp4" : mime.includes("quicktime") ? "mov" : mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : "png";
+  mime.includes("mpeg") || mime.includes("mp3") ? "mp3" : mime.includes("wav") ? "wav" : mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "mp4" : mime.includes("quicktime") ? "mov" : mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : "png";
 
 /** Checks the Higgsfield job once (server waits up to ~25s). Saves the result when done. Idempotent. */
 type Opened = Awaited<ReturnType<typeof openSession>>;
@@ -445,7 +458,8 @@ export async function poll(rowId: string, session?: Opened, known?: Gen | null):
     return "failed";
   }
   const isVideo = row.kind === "hf_video";
-  const mainUrl = resultUrl(g.results, isVideo ? ["rawUrl", "video", "url", "minUrl"] : ["rawUrl", "url", "minUrl"]);
+  const isAudio = row.kind === "hf_sx_voice";
+  const mainUrl = resultUrl(g.results, isVideo ? ["rawUrl", "video", "url", "minUrl"] : isAudio ? ["rawUrl", "audio", "url"] : ["rawUrl", "url", "minUrl"]);
   if (g.status !== "completed" || !mainUrl) return "running";
 
   // claim the result atomically: only one poller (server loop or browser nudge) downloads and saves it
@@ -465,10 +479,12 @@ export async function poll(rowId: string, session?: Opened, known?: Gen | null):
   const base = `${row.workspace_id}/${row.project_id}`;
   const id = crypto.randomUUID();
   const main = await fetch(mainUrl);
-  const mime = main.headers.get("content-type")?.split(";")[0] || (isVideo ? "video/mp4" : "image/png");
+  let mime = main.headers.get("content-type")?.split(";")[0] || (isVideo ? "video/mp4" : isAudio ? "audio/mpeg" : "image/png");
+  // a storage server that names no type (octet-stream) would leave the browser unable to play the sample
+  if (isAudio && !mime.startsWith("audio/")) mime = /\.wav(\?|$)/i.test(mainUrl) ? "audio/wav" : "audio/mpeg";
   const bytes = Buffer.from(await main.arrayBuffer());
   // pixel size for images (lets the app tell 3:4 results from older formats)
-  const dims = isVideo ? null : await sharp(bytes).metadata().catch(() => null);
+  const dims = isVideo || isAudio ? null : await sharp(bytes).metadata().catch(() => null);
   const path = `${base}/${id}.${extOf(mime)}`;
   const up = await sb.storage.from("assets").upload(path, bytes, { contentType: mime });
   if (up.error) {
@@ -486,7 +502,7 @@ export async function poll(rowId: string, session?: Opened, known?: Gen | null):
   // Images: keep Higgsfield's small version as the preview (also what Claude analyses).
   let previewPath: string | undefined;
   let previewMime: string | undefined;
-  const minUrl = !isVideo ? resultUrl(g.results, ["minUrl"]) : undefined;
+  const minUrl = !isVideo && !isAudio ? resultUrl(g.results, ["minUrl"]) : undefined;
   if (minUrl && minUrl !== mainUrl) {
     const min = await fetch(minUrl);
     previewMime = min.headers.get("content-type")?.split(";")[0] || "image/jpeg";
@@ -503,7 +519,7 @@ export async function poll(rowId: string, session?: Opened, known?: Gen | null):
       id,
       workspace_id: row.workspace_id,
       project_id: row.project_id,
-      kind: isVideo ? "video" : row.kind === "hf_scene" ? "base" : row.kind === "hf_sketch" ? "acting_ref" : "sheet",
+      kind: isVideo ? "video" : isAudio ? "dialogue_ref" : row.kind === "hf_scene" ? "base" : row.kind === "hf_sketch" ? "acting_ref" : "sheet",
       name: `${input.label ?? "Higgsfield"} ${when}.${extOf(mime)}`,
       storage_path: path,
       mime,

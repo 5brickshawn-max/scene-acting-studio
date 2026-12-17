@@ -10,7 +10,9 @@ import {
   STAGES,
   STAGE_LABEL,
   MAX_EPISODES,
+  addAssetPicture,
   addCharacterPicture,
+  setVoiceSample,
   addStyleSample,
   seriesAssetIds,
   createEpisode,
@@ -30,19 +32,22 @@ import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
 import { PlanProvider, StatusPill, useAutoApply, usePlan, type PlanCtx } from "./shared";
 import { CharactersStage, IdeaStage, LoglineStage, PlanStage, StyleStage, WorldStage, type SeriesDoc } from "./stages";
+import { AssetsPanel } from "./assets-panel";
 import { useMissingAssets, usePictureNudge } from "./visual";
 
 export type EpisodeRow = { projectId: string; currentStep: number; approvedThrough: number; updatedAt: string };
 
 const OPS = { parse: parseSeries, reopen: (d: SeriesData, stage: Stage | "settings") => (stage === "settings" ? d : editStage(d, stage, (x) => x)) };
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800];
-type View = Stage | "episodes";
+type View = Stage | "episodes" | "assets";
 
 /** A picture the picture model finished goes into the document: a style sample, or a character's picture. */
 function applyPicture(d: SeriesData, job: JobView): SeriesData {
   const assetId = (job.output as { assetId?: string } | null)?.assetId;
   if (!assetId) return d;
-  const input = (job.input ?? {}) as { characterId?: string; sheet?: boolean };
+  const input = (job.input ?? {}) as { characterId?: string; sheet?: boolean; itemId?: string; voiceId?: string };
+  if (job.kind === "hf_sx_asset" && input.itemId) return addAssetPicture(d, input.itemId, assetId);
+  if (job.kind === "hf_sx_voice" && input.characterId) return setVoiceSample(d, input.characterId, assetId, input.voiceId ?? "");
   if (job.kind === "hf_sx_style") return addStyleSample(d, assetId);
   if (job.kind === "hf_sx_char" && input.characterId) return addCharacterPicture(d, input.characterId, assetId, Boolean(input.sheet));
   return d;
@@ -141,9 +146,16 @@ export function SeriesEditor(props: {
             >
               씬 구성·대본 ({d.episodeCount}화)
             </button>
+            <button
+              onClick={() => go("assets")}
+              aria-current={view === "assets" ? "step" : undefined}
+              className={`mt-1 w-full text-left rounded-lg border px-3 py-2 text-[14px] font-semibold ${view === "assets" ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
+            >
+              애셋 — 장소·소품·의상 ({d.assets.length})
+            </button>
           </div>
           <p className="text-[13px] text-muted">
-            다음 업데이트: 애셋(장소·소품) · 스토리보드 · 영상 · 편집
+            다음 업데이트: 스토리보드 · 영상 · 편집
           </p>
         </nav>
         <div className="min-w-0 space-y-4">
@@ -158,6 +170,7 @@ export function SeriesEditor(props: {
           {view === "plan" && <PlanStage doc={doc} go={go} />}
           {view === "style" && <StyleStage doc={doc} go={go} />}
           {view === "characters" && <CharactersStage doc={doc} go={go} />}
+          {view === "assets" && <AssetsPanel doc={doc} />}
           {view === "episodes" && <EpisodesPanel doc={doc} rows={props.episodeRows} go={go} />}
         </div>
       </main>

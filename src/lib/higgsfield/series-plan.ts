@@ -5,7 +5,7 @@
  * Reference order is fixed and named in the prompt ("image reference N"): the picture models tell the references
  * apart only by their position.
  */
-import { FORMAT_ASPECT, type SeriesData } from "@/lib/series/model";
+import { ASSET_KIND_LABEL, FORMAT_ASPECT, defaultVoiceLine, type SeriesData } from "@/lib/series/model";
 import { IMAGE_MODELS, isImageModel, type ImageModelKey } from "./models";
 import type { Plan } from "./gen";
 
@@ -13,9 +13,16 @@ export type SeriesSpec =
   /** 스타일 샘플: one key visual in the series' style */
   | { target: "sx_style"; model: string; count?: number }
   /** 캐릭터 그림: the 기준 그림 (one full-body picture), or with `sheet` the turnaround sheet drawn from it */
-  | { target: "sx_character"; model: string; characterId: string; sheet?: boolean; count?: number };
+  | { target: "sx_character"; model: string; characterId: string; sheet?: boolean; count?: number }
+  /** 애셋 그림: a place, a prop or a costume */
+  | { target: "sx_asset"; model: string; itemId: string; count?: number }
+  /** 목소리 샘플: the character's picked voice speaking the trial line */
+  | { target: "sx_voice"; characterId: string };
 
-export const isSeriesSpec = (spec: { target: string }): spec is SeriesSpec => spec.target === "sx_style" || spec.target === "sx_character";
+export const isSeriesSpec = (spec: { target: string }): spec is SeriesSpec => spec.target.startsWith("sx_");
+
+/** The speech model of the voice samples (voices come from the team's Higgsfield account: list_voices). */
+export const VOICE_MODEL = "seed_audio";
 
 export const DEFAULT_SERIES_MODEL: ImageModelKey = "nano_banana_2_1";
 /** How many world reference pictures go along with a style sample (more would crowd out the style references). */
@@ -91,21 +98,106 @@ export function characterPrompt(d: SeriesData, characterId: string, sheet: boole
   return { prompt: lines.filter(Boolean).join("\n"), references: [...(sample ? [sample] : []), ...refs], aspect: "3:4", name };
 }
 
+export function assetPrompt(d: SeriesData, itemId: string): { prompt: string; references: string[]; aspect: string; name: string } {
+  const a = d.assets.find((x) => x.id === itemId);
+  if (!a) throw new Error("애셋을 찾을 수 없습니다.");
+  const name = a.name.trim() || ASSET_KIND_LABEL[a.kind];
+  if (!a.description.trim() && !a.refAssetIds.length) throw new Error(`${name}: 모습을 적거나 참고 그림을 올린 뒤 생성하세요.`);
+  const st = d.style;
+  const style = one(st.prompt) || one(st.description);
+  const sample = st.sampleAssetId;
+  if (!style && !sample) throw new Error("먼저 스타일 단계에서 화풍을 정하세요. 작품의 모든 그림이 그 화풍으로 그려집니다.");
+  const world = [one(d.world.era), one(d.world.place)].filter(Boolean).join(", ");
+  const what = `${one(a.name)}${a.description.trim() ? ` — ${one(a.description)}` : ""}`;
+  const owner = a.kind === "costume" ? d.characters.find((c) => c.id === a.characterId) : undefined;
+  // order: [the wearer's 기준 그림] · [style sample] · [the asset's own references] · [the world's, for a place]
+  const base = owner?.imageAssetId ?? "";
+  const worldRefs = a.kind === "location" ? d.world.refAssetIds.slice(0, 2) : [];
+  const references = [...(base ? [base] : []), ...(sample ? [sample] : []), ...a.refAssetIds, ...worldRefs];
+  let n = 1;
+  const refLines: string[] = [];
+  if (base) refLines.push(`Image reference ${n++}: the character who wears it. Keep the face, hair and body exactly; change only the clothes.`);
+  if (sample) refLines.push(`Image reference ${n++}: the series' style sample. Match its drawing style exactly (line, colour, shading). Do not copy its characters or its place.`);
+  if (a.refAssetIds.length) {
+    refLines.push(`${range(n, a.refAssetIds.length)}: the team's design references for this ${a.kind === "location" ? "place" : a.kind === "prop" ? "object" : "costume"}. Keep the shapes, colours and materials they show${sample ? ", redrawn in the series style" : ""}.`);
+    n += a.refAssetIds.length;
+  }
+  if (worldRefs.length) refLines.push(`${range(n, worldRefs.length)}: design references for this world's architecture and props.`);
+  const taboo = d.world.taboos.length ? `Must not appear: ${d.world.taboos.map(one).join("; ")}.` : "";
+  const aspect = a.kind === "location" ? FORMAT_ASPECT[d.format] : a.kind === "prop" ? "1:1" : "3:4";
+  const lines =
+    a.kind === "location"
+      ? [
+          `Background art of a location for an animated series, ${aspect} ${aspect === "9:16" ? "vertical" : "horizontal"} frame: an establishing view that shows the whole space, eye-level camera, clear depth, readable layout.`,
+          `Location: ${what}`,
+          world ? `World: ${world}.${d.world.look.trim() ? ` ${one(d.world.look)}` : ""}` : "",
+          style ? `Art style: ${style}` : "",
+          ...refLines,
+          `EMPTY set: no people, no characters, no animals. Neutral daylight unless the description says otherwise. ${taboo} ${NO_TEXT}`,
+        ]
+      : a.kind === "prop"
+        ? [
+            "Prop design picture for an animated series: ONE object, whole and centred, three-quarter view, on a plain light-grey background with a soft contact shadow.",
+            `Object: ${what}`,
+            world ? `World: ${world}.` : "",
+            style ? `Art style: ${style}` : "",
+            ...refLines,
+            `Nothing else in the picture: no hands, no people, no scene. ${NO_TEXT}`,
+          ]
+        : [
+            "Costume design picture for an animated series: ONE character, full body from head to feet, standing in a relaxed neutral pose, front three-quarter view.",
+            owner ? `Character: ${one(owner.name)}${owner.appearance.trim() ? ` — ${one(owner.appearance)}` : ""}` : "",
+            `Costume to wear: ${what}`,
+            world ? `World: ${world}.` : "",
+            style ? `Art style: ${style}` : "",
+            ...refLines,
+            `Plain light-grey background, even soft light, a single figure. ${NO_TEXT}`,
+          ];
+  return { prompt: lines.filter((l) => l.trim()).join("\n"), references, aspect, name };
+}
+
+/** 목소리 샘플: what is spoken, and in which voice. */
+export function voiceRequest(d: SeriesData, characterId: string) {
+  const c = d.characters.find((x) => x.id === characterId);
+  if (!c) throw new Error("캐릭터를 찾을 수 없습니다.");
+  const name = c.name.trim() || "이 캐릭터";
+  if (!c.voiceId) throw new Error(`${name}: 먼저 목소리를 고르세요.`);
+  const line = c.voiceLine.trim() || defaultVoiceLine(c);
+  return { name, line, voiceId: c.voiceId, voiceType: c.voiceType === "element" ? "element" : "preset", voiceName: c.voiceName };
+}
+
 export function seriesPlan(spec: SeriesSpec, d: SeriesData): Plan {
+  if (spec.target === "sx_voice") {
+    const v = voiceRequest(d, spec.characterId);
+    return {
+      kind: "hf_sx_voice",
+      step: 0,
+      tool: "generate_audio_batch",
+      single: "generate_audio",
+      items: [
+        {
+          params: { model: VOICE_MODEL, prompt: v.line, voice_type: v.voiceType, voice_id: v.voiceId, format: "mp3" },
+          medias: [],
+          label: `${v.name} 목소리 샘플 · ${v.voiceName || "목소리"}`,
+          meta: { model: VOICE_MODEL, characterId: spec.characterId, voiceId: v.voiceId },
+        },
+      ],
+    };
+  }
   if (!isImageModel(spec.model)) throw new Error("지원하지 않는 이미지 모델입니다.");
   const m = IMAGE_MODELS[spec.model];
   const count = Math.max(1, Math.min(4, Math.round(spec.count ?? 1)));
   const sheet = spec.target === "sx_character" && Boolean(spec.sheet);
-  const h = spec.target === "sx_style" ? { ...styleSamplePrompt(d), name: "" } : characterPrompt(d, spec.characterId, sheet);
-  const label = spec.target === "sx_style" ? `스타일 샘플 · ${m.label}` : `${h.name} ${sheet ? "캐릭터 시트" : "기준 그림"} · ${m.label}`;
+  const h = spec.target === "sx_style" ? { ...styleSamplePrompt(d), name: "" } : spec.target === "sx_asset" ? assetPrompt(d, spec.itemId) : characterPrompt(d, spec.characterId, sheet);
+  const label = spec.target === "sx_style" ? `스타일 샘플 · ${m.label}` : spec.target === "sx_asset" ? `${h.name} 애셋 그림 · ${m.label}` : `${h.name} ${sheet ? "캐릭터 시트" : "기준 그림"} · ${m.label}`;
   const item = {
     params: { ...m.params, prompt: h.prompt, aspect_ratio: h.aspect },
     medias: h.references.map((assetId) => ({ assetId, role: "image_references" })),
     label,
-    meta: { model: spec.model, aspect: h.aspect, ...(spec.target === "sx_character" ? { characterId: spec.characterId, sheet } : {}) },
+    meta: { model: spec.model, aspect: h.aspect, ...(spec.target === "sx_character" ? { characterId: spec.characterId, sheet } : {}), ...(spec.target === "sx_asset" ? { itemId: spec.itemId } : {}) },
   };
   return {
-    kind: spec.target === "sx_style" ? "hf_sx_style" : "hf_sx_char",
+    kind: spec.target === "sx_style" ? "hf_sx_style" : spec.target === "sx_asset" ? "hf_sx_asset" : "hf_sx_char",
     step: 0,
     tool: "generate_image_batch",
     single: "generate_image",

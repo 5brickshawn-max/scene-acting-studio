@@ -9,6 +9,7 @@ import type { JobView } from "@/lib/types";
 import { IMAGE_MODELS, type ImageModelKey } from "@/lib/higgsfield/models";
 import { DEFAULT_SERIES_MODEL, type SeriesSpec } from "@/lib/higgsfield/series-plan";
 import type { Jobs } from "../use-jobs";
+import { defaultVoiceLine, type Character } from "@/lib/series/model";
 import { usePlan } from "./shared";
 
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
@@ -172,6 +173,8 @@ export function GenBox(props: {
   primary?: boolean;
   /** offer 1·2·4 pictures at once (candidates to pick from) */
   counts?: boolean;
+  /** what is made (the waiting texts name it) */
+  what?: "그림" | "목소리";
 }) {
   const { projectId, jobs, canEdit, flush } = usePlan();
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -181,7 +184,8 @@ export function GenBox(props: {
   const mine = jobs.jobs.filter((j) => j.kind.startsWith("hf_sx_") && props.match(j));
   const running = mine.filter(active).length;
   const failed = mine[0]?.status === "failed" ? mine[0] : null;
-  const spec = { ...props.spec, count };
+  const spec = props.counts ? { ...props.spec, count } : props.spec;
+  const voice = props.what === "목소리";
 
   async function call(action: "quote" | "generate") {
     setBusy(true);
@@ -214,7 +218,7 @@ export function GenBox(props: {
             if (q) setQuote(q as Quote);
           }}
         >
-          {running ? `그리는 중… (${running}장)` : busy && !quote ? "크레딧 확인 중…" : props.label}
+          {running ? (voice ? "만드는 중…" : `그리는 중… (${running}장)`) : busy && !quote ? "크레딧 확인 중…" : props.label}
         </button>
         {props.counts && (
           <select className="select w-auto !min-h-8 !py-1 text-[13px]" aria-label="한 번에 그릴 장수" value={count} disabled={!canEdit || busy || running > 0 || Boolean(quote)} onChange={(e) => setCount(Number(e.target.value))}>
@@ -254,11 +258,121 @@ export function GenBox(props: {
       )}
       {running > 0 && (
         <p className="notice notice-info" aria-live="polite">
-          그림을 그리는 중입니다(보통 1~3분). 창을 닫아도 계속되고, 끝나면 여기에 후보로 나타납니다.
+          {voice ? "목소리 샘플을 만드는 중입니다(보통 1분 안쪽). 끝나면 여기서 바로 들을 수 있습니다." : "그림을 그리는 중입니다(보통 1~3분). 창을 닫아도 계속되고, 끝나면 여기에 후보로 나타납니다."}
         </p>
       )}
       {error && <p className="notice notice-error" role="alert">{error}</p>}
       {!error && !running && failed && <p className="notice notice-error">{failed.error ?? "생성에 실패했습니다."}</p>}
+    </div>
+  );
+}
+
+// ───────────────────────── 목소리 ─────────────────────────
+
+type Voice = { id: string; type: "preset" | "element"; name: string; previewUrl: string };
+/** one list per work, loaded when a character's voice picker is first opened */
+const voiceLists = new Map<string, Voice[]>();
+
+/**
+ * 목소리: pick one of the team's Higgsfield voices for a character, and hear it say a line. The pick and the sample
+ * are kept with the character; they change no approval.
+ */
+export function VoicePicker(props: {
+  c: Character;
+  onPick: (p: { voiceId: string; voiceType: string; voiceName: string }) => void;
+  onLine: (line: string) => void;
+}) {
+  const { projectId, canEdit, assets } = usePlan();
+  const { c } = props;
+  const [voices, setVoices] = useState<Voice[] | null>(() => voiceLists.get(projectId) ?? null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const selectId = useId();
+  const lineId = useId();
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    const res = await fetch(`/api/projects/${projectId}/voices`).catch(() => null);
+    const body = (await res?.json().catch(() => ({}))) ?? {};
+    setLoading(false);
+    if (!res?.ok) return setError(body.error ?? "목소리 목록을 불러오지 못했습니다.");
+    voiceLists.set(projectId, body.voices as Voice[]);
+    setVoices(body.voices as Voice[]);
+  }
+
+  const picked = voices?.find((v) => v.id === c.voiceId);
+  const sample = c.voiceSampleAssetId ? assets.get(c.voiceSampleAssetId) : undefined;
+  const name = c.name.trim() || "이 인물";
+  return (
+    <div className="rounded-lg border border-line p-3 space-y-3 bg-[#fafbf7]">
+      <div className="eyebrow">목소리</div>
+      <div className="flex flex-wrap items-end gap-3">
+        {voices ? (
+          <div className="min-w-[200px] flex-1">
+            <label className="field-label" htmlFor={selectId}>{name}의 목소리</label>
+            <select
+              id={selectId}
+              className="select"
+              value={c.voiceId}
+              disabled={!canEdit}
+              onChange={(e) => {
+                const v = voices.find((x) => x.id === e.target.value);
+                props.onPick(v ? { voiceId: v.id, voiceType: v.type, voiceName: v.name } : { voiceId: "", voiceType: "", voiceName: "" });
+              }}
+            >
+              <option value="">고르지 않음</option>
+              {/* a voice picked earlier that the account no longer lists stays visible */}
+              {c.voiceId && !picked && <option value={c.voiceId}>{c.voiceName || "고른 목소리"} (목록에 없음)</option>}
+              {voices.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}{v.type === "element" ? " (우리 팀 목소리)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[14px]">{c.voiceId ? <>고른 목소리: <b>{c.voiceName || "이름 없음"}</b></> : "아직 고르지 않았습니다."}</span>
+            {canEdit && (
+              <button type="button" className="btn btn-sm" disabled={loading} onClick={load}>
+                {loading ? "불러오는 중…" : c.voiceId ? "목소리 바꾸기" : "목소리 고르기"}
+              </button>
+            )}
+          </div>
+        )}
+        {picked?.previewUrl && (
+           
+          <audio controls preload="none" src={picked.previewUrl} className="h-9 max-w-[260px]" aria-label={`${picked.name} 미리 듣기`} />
+        )}
+      </div>
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      <div>
+        <label className="field-label" htmlFor={lineId}>들어 볼 대사</label>
+        <input id={lineId} className="input" value={c.voiceLine} disabled={!canEdit} maxLength={300} placeholder={defaultVoiceLine(c)} onChange={(e) => props.onLine(e.target.value)} />
+      </div>
+      <GenBox
+        label={c.voiceSampleAssetId ? "목소리 샘플 다시 만들기" : "이 목소리로 대사 들어 보기"}
+        what="목소리"
+        spec={{ target: "sx_voice", characterId: c.id }}
+        match={(j) => j.kind === "hf_sx_voice" && (j.input as { characterId?: string } | null)?.characterId === c.id}
+        disabled={!c.voiceId}
+        reason="먼저 목소리를 고르세요."
+      />
+      {c.voiceSampleAssetId && (
+        <div>
+          <div className="field-label">
+            목소리 샘플{c.voiceSampleOf && c.voiceSampleOf !== c.voiceId ? <span className="ml-2 pill pill-warn">이전에 고른 목소리의 샘플</span> : null}
+          </div>
+          {sample ? (
+             
+            <audio controls preload="none" src={sample.url} className="w-full max-w-md" aria-label={`${name}의 목소리 샘플`} />
+          ) : (
+            <p className="field-help">불러오는 중…</p>
+          )}
+        </div>
+      )}
+      <p className="field-help">목소리는 팀의 Higgsfield 계정에 있는 것에서 고릅니다. 직접 녹음한 목소리를 쓰려면 Higgsfield에서 목소리를 만든 뒤 여기서 고르세요. 영상 단계에서 이 목소리로 대사를 입힙니다.</p>
     </div>
   );
 }

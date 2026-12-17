@@ -4,6 +4,9 @@
  */
 import { z } from "zod";
 import {
+  ASSET_KINDS,
+  AssetItemSchema,
+  MAX_ASSET_ITEMS,
   CharacterSchema,
   INT_EXT,
   ROLES,
@@ -16,7 +19,7 @@ import {
   type SeriesData,
 } from "./model";
 
-export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look"] as const;
+export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets"] as const;
 export const EPISODE_JOBS = ["ep_scenes", "ep_script"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
@@ -32,6 +35,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   sx_style: "화풍 제안",
   sx_world_look: "세계관 참고 그림 읽기",
   sx_char_look: "캐릭터 참고 그림 읽기",
+  sx_assets: "애셋 뽑기",
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
 };
@@ -136,6 +140,16 @@ export const PLAN_OUT = {
       }),
     ),
   }),
+  sx_assets: z.object({
+    items: z.array(
+      z.object({
+        kind: z.enum(ASSET_KINDS).describe("location 장소 · prop 소품 · costume 의상(기본 의상이 아닌 갈아입는 옷)"),
+        name: z.string().describe("이름 — 장소는 씬 제목에 쓰인 장소 이름 그대로, 소품·의상은 대본이 부르는 이름"),
+        description: z.string().describe("모습(한국어, 2~4문장): 그림으로 그릴 수 있게 형태·색·재질·크기, 장소는 공간의 구조와 빛까지. 세계관의 ‘모습’과 어긋나지 않게"),
+        character: z.string().describe("의상: 입는 인물의 이름(캐릭터 목록의 이름 그대로). 장소·소품은 빈 문자열"),
+      }),
+    ),
+  }),
 } satisfies Record<PlanJob, z.ZodType>;
 export type PlanOut<K extends PlanJob> = z.infer<(typeof PLAN_OUT)[K]>;
 
@@ -222,6 +236,28 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, in
         ...x,
         characters: x.characters.map((c) => (c.id === input.characterId ? { ...c, appearance: clip(o.appearance, 800), costume: clip(o.costume, 600) } : c)),
       }));
+    }
+    case "sx_assets": {
+      const o = PLAN_OUT.sx_assets.parse(output);
+      // what the team already has (pictures, edited descriptions) stays; the answer only adds, or fills an empty description
+      const key = (kind: string, name: string) => `${kind}:${name.replace(/\s+/g, "").toLowerCase()}`;
+      const have = new Map(d.assets.map((a) => [key(a.kind, a.name), a]));
+      const assets = [...d.assets];
+      for (const it of o.items) {
+        const name = clip(it.name, 80);
+        if (!name) continue;
+        const old = have.get(key(it.kind, name));
+        if (old) {
+          if (!old.description.trim()) assets[assets.indexOf(old)] = { ...old, description: clip(it.description, 800) };
+          continue;
+        }
+        if (assets.length >= MAX_ASSET_ITEMS) break;
+        const owner = it.kind === "costume" ? d.characters.find((c) => c.name.trim() && c.name.trim() === it.character.trim()) : undefined;
+        const item = AssetItemSchema.parse({ id: newId(), kind: it.kind, name, description: clip(it.description, 800), characterId: owner?.id ?? "" });
+        assets.push(item);
+        have.set(key(it.kind, name), item);
+      }
+      return { ...d, assets };
     }
     default:
       return d;

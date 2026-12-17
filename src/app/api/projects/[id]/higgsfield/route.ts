@@ -41,6 +41,8 @@ const Spec = z.discriminatedUnion("target", [
   // 시리즈 제작 — 비주얼 단계 (lib/higgsfield/series-plan.ts)
   z.object({ target: z.literal("sx_style"), model: z.string().max(64), count: z.number().int().min(1).max(4).optional() }),
   z.object({ target: z.literal("sx_character"), model: z.string().max(64), characterId: z.string().max(64), sheet: z.boolean().optional(), count: z.number().int().min(1).max(4).optional() }),
+  z.object({ target: z.literal("sx_asset"), model: z.string().max(64), itemId: z.string().max(64), count: z.number().int().min(1).max(4).optional() }),
+  z.object({ target: z.literal("sx_voice"), characterId: z.string().max(64) }),
 ]);
 const Body = z.object({ action: z.enum(["quote", "generate"]), spec: Spec });
 

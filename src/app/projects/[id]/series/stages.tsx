@@ -28,7 +28,7 @@ import {
 import type { Doc } from "../use-project-doc";
 import { IMAGE_MODELS } from "@/lib/higgsfield/models";
 import { AiButton, LineList, StageShell, TextField, usePlan } from "./shared";
-import { GenBox, RefImages, Thumb, seriesModel } from "./visual";
+import { GenBox, RefImages, Thumb, VoicePicker, seriesModel } from "./visual";
 
 /** "settings": the episode count and length — changed at any time, re-opening no stage */
 export type SeriesDoc = Doc<SeriesData, Stage | "settings">;
@@ -623,6 +623,12 @@ export function CharactersStage({ doc, go }: P) {
             <TextField label="기본 의상" rows={2} value={c.costume} onChange={(v) => patch(c.id, { costume: v })} />
             <TextField label="목소리·말투" rows={2} value={c.voice} onChange={(v) => patch(c.id, { voice: v })} />
             <CharacterPictures doc={doc} c={c} />
+            <VoicePicker
+              c={c}
+              // the voice is tried and changed freely: the stage's approval stays
+              onPick={(p) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }))}
+              onLine={(v) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, voiceLine: v } : k)) }))}
+            />
           </li>
         ))}
       </ul>

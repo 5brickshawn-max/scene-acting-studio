@@ -107,7 +107,37 @@ export const CharacterSchema = z.object({
   sheetAssetId: s(64),
   /** generated pictures to pick from (newest first) */
   images: ids(MAX_CANDIDATES),
+  /** 목소리: the voice picked for this character (a voice of the team's Higgsfield account) and a line to try it with */
+  voiceId: s(80),
+  voiceType: s(16),
+  voiceName: s(80),
+  voiceLine: s(300),
+  /** the latest sample spoken in that voice (an audio asset) */
+  voiceSampleAssetId: s(64),
+  /** the voice the sample was made with (a sample of another voice is marked as old) */
+  voiceSampleOf: s(80),
 });
+
+/** 애셋: the places, props and costumes the episodes use — each with its own picture, drawn once and reused. */
+export const ASSET_KINDS = ["location", "prop", "costume"] as const;
+export type AssetKindSx = (typeof ASSET_KINDS)[number];
+export const ASSET_KIND_LABEL: Record<AssetKindSx, string> = { location: "장소", prop: "소품", costume: "의상" };
+export const MAX_ASSET_ITEMS = 80;
+export const MAX_ASSET_REFS = 4;
+export const AssetItemSchema = z.object({
+  id: z.string(),
+  kind: z.enum(ASSET_KINDS).default("location"),
+  /** as the scripts call it (a place's name is the scene heading's place) */
+  name: s(80),
+  /** what it looks like — what the picture is drawn from */
+  description: s(800),
+  /** costume: whose it is */
+  characterId: s(64),
+  refAssetIds: ids(MAX_ASSET_REFS),
+  imageAssetId: s(64),
+  images: ids(MAX_CANDIDATES),
+});
+export type AssetItem = z.infer<typeof AssetItemSchema>;
 export type Character = z.infer<typeof CharacterSchema>;
 
 export const EpisodePlanSchema = z.object({
@@ -174,6 +204,8 @@ export const SeriesSchema = z.object({
   style: StyleSchema.default(() => StyleSchema.parse({})),
   episodes: z.array(EpisodePlanSchema).max(MAX_EPISODES).default([]),
   characters: z.array(CharacterSchema).max(40).default([]),
+  /** 애셋 (not a stage: a library that grows with the scripts) */
+  assets: z.array(AssetItemSchema).max(MAX_ASSET_ITEMS).default([]),
   /** per stage: the fingerprint of everything before it at the moment it was approved ("" = not approved) */
   approved: ApprovedSchema.default(() => ApprovedSchema.parse({})),
 });
@@ -217,7 +249,8 @@ function stageContent(d: SeriesData, stage: Stage): unknown {
       return [d.style.description, d.style.prompt, d.style.refAssetIds, d.style.sampleAssetId];
     case "characters":
       // the candidates to pick from are not a decision
-      return d.characters.map((c) => ({ ...c, images: [] }));
+      // (nor is the voice: it is tried and changed freely, and no later text is written from it)
+      return d.characters.map((c) => ({ ...c, images: [], voiceId: "", voiceType: "", voiceName: "", voiceLine: "", voiceSampleAssetId: "", voiceSampleOf: "" }));
   }
 }
 
@@ -522,11 +555,33 @@ export function addCharacterPicture(d: SeriesData, characterId: string, assetId:
   return editStage(d, "characters", (x) => put(x, { images, ...(sheet ? { sheetAssetId: assetId } : { imageAssetId: assetId }) }));
 }
 
-/** Every picture a series points at (to load them with the document). */
+/** An asset's picture was drawn: a candidate, and the asset's picture when it has none yet. */
+export function addAssetPicture(d: SeriesData, itemId: string, assetId: string): SeriesData {
+  if (!d.assets.some((a) => a.id === itemId)) return d;
+  return { ...d, assets: d.assets.map((a) => (a.id === itemId ? { ...a, images: front(a.images, assetId, MAX_CANDIDATES), imageAssetId: a.imageAssetId || assetId } : a)) };
+}
+
+/** A voice sample was spoken: it replaces the character's earlier sample. */
+export function setVoiceSample(d: SeriesData, characterId: string, assetId: string, voiceId: string): SeriesData {
+  if (!d.characters.some((c) => c.id === characterId)) return d;
+  return { ...d, characters: d.characters.map((c) => (c.id === characterId ? { ...c, voiceSampleAssetId: assetId, voiceSampleOf: voiceId } : c)) };
+}
+
+/** The line a voice is tried with when the team wrote none. */
+export const defaultVoiceLine = (c: Character) => `안녕, 나는 ${c.name.trim() || "주인공"}. 오늘은 무슨 일이 일어날까?`;
+
+/** Every picture and sound a series points at (to load them with the document). */
 export function seriesAssetIds(d: SeriesData): string[] {
   return [
     ...new Set(
-      [...d.world.refAssetIds, ...d.style.refAssetIds, d.style.sampleAssetId, ...d.style.candidates, ...d.characters.flatMap((c) => [...c.refAssetIds, c.imageAssetId, c.sheetAssetId, ...c.images])].filter(Boolean),
+      [
+        ...d.world.refAssetIds,
+        ...d.style.refAssetIds,
+        d.style.sampleAssetId,
+        ...d.style.candidates,
+        ...d.characters.flatMap((c) => [...c.refAssetIds, c.imageAssetId, c.sheetAssetId, ...c.images, c.voiceSampleAssetId]),
+        ...d.assets.flatMap((a) => [...a.refAssetIds, a.imageAssetId, ...a.images]),
+      ].filter(Boolean),
     ),
   ];
 }
