@@ -1,0 +1,93 @@
+/**
+ * 편집 (시리즈 제작): the episode as one film — the picked take of every sequence in order, each trimmed, with the
+ * subtitles of its lines. Pure: the times come from the shot list and the team's corrections; the player and the
+ * export (app/projects/[id]/series/reel.ts) follow this timeline.
+ */
+import { NO_CUT, NO_SUB, shotCode, type EpisodeData } from "./model";
+import { LINE_LEAD, sequencesOf, shotLines, speechSeconds } from "./acting";
+
+/** A subtitle. `at` is seconds inside its clip (before trimming); `start` is its time in the film. */
+export type Cue = { id: string; who: string; text: string; at: number; dur: number; start: number; auto: boolean; hide: boolean };
+export type ReelClip = {
+  seqId: string;
+  sceneId: string;
+  sceneIndex: number;
+  code: string;
+  assetId: string;
+  /** the take's length as it was asked for (the file may differ by a fraction) */
+  length: number;
+  in: number;
+  out: number;
+  /** where it starts in the film, and how long it plays */
+  start: number;
+  seconds: number;
+  volume: number;
+  /** every line of the sequence, also the hidden ones and those trimmed away (for the editor) */
+  lines: Cue[];
+};
+export type Reel = { clips: ReelClip[]; seconds: number; cues: Cue[] };
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export function reelOf(ep: EpisodeData): Reel {
+  const clips: ReelClip[] = [];
+  const cues: Cue[] = [];
+  let start = 0;
+  ep.scenes.forEach((sc, sceneIndex) => {
+    for (const seq of sequencesOf(sc)) {
+      const clip = sc.clips[seq.id];
+      const take = clip?.pick ? clip.takes.find((t) => t.assetId === clip.pick) : undefined;
+      if (!take) continue;
+      const cut = ep.edit.cuts[seq.id] ?? NO_CUT;
+      const length = take.seconds || seq.seconds;
+      const cin = Math.min(cut.in, Math.max(0, length - 0.5));
+      const cout = cut.out > cin + 0.2 ? Math.min(cut.out, length) : length;
+      const lines: Cue[] = [];
+      let from = 0;
+      for (const sh of seq.shots) {
+        let t = from;
+        for (const b of shotLines(sc, sh)) {
+          const sub = ep.edit.subs[b.id] ?? NO_SUB;
+          const need = speechSeconds(b.text);
+          const at = sub.at >= 0 ? sub.at : t + LINE_LEAD;
+          const dur = sub.dur > 0 ? sub.dur : Math.max(1, need);
+          t += LINE_LEAD + need;
+          lines.push({ id: b.id, who: b.character.trim(), text: sub.text.trim() || b.text.trim(), at: r2(at), dur: r2(dur), start: r2(start + at - cin), auto: sub.at < 0, hide: sub.hide });
+        }
+        from += sh.seconds;
+      }
+      const seconds = r2(cout - cin);
+      for (const c of lines) {
+        if (c.hide || c.at >= cout - 0.2 || c.at + c.dur <= cin + 0.2) continue;
+        const s = Math.max(start, c.start);
+        cues.push({ ...c, start: r2(s), dur: r2(Math.min(c.start + c.dur, start + seconds) - s) });
+      }
+      clips.push({ seqId: seq.id, sceneId: sc.id, sceneIndex, code: shotCode(sceneIndex, seq.first), assetId: take.assetId, length, in: r2(cin), out: r2(cout), start: r2(start), seconds, volume: cut.volume, lines });
+      start += seconds;
+    }
+  });
+  // a subtitle gives way to the next one
+  cues.sort((a, b) => a.start - b.start);
+  cues.forEach((c, i) => {
+    const next = cues[i + 1];
+    if (next && c.start + c.dur > next.start) c.dur = r2(Math.max(0.3, next.start - c.start));
+  });
+  return { clips, seconds: r2(start), cues };
+}
+
+const stamp = (sec: number, sep: string) => {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const p = (n: number, w = 2) => String(n).padStart(w, "0");
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`;
+};
+/** 자막 파일 (SubRip): for an editing program, or for uploading next to the film. */
+export const srtOf = (reel: Reel) => reel.cues.map((c, i) => `${i + 1}\n${stamp(c.start, ",")} --> ${stamp(c.start + c.dur, ",")}\n${c.text}\n`).join("\n");
+
+/** 편집 목록: which file plays when — for rebuilding the cut in an editing program. */
+export function cutListOf(reel: Reel, fileOf: (assetId: string) => string): string {
+  const rows = reel.clips.map((c, i) => [i + 1, c.code, fileOf(c.assetId), stamp(c.in, "."), stamp(c.out, "."), stamp(c.start, "."), stamp(c.start + c.seconds, "."), Math.round(c.volume * 100)].join(","));
+  return ["no,shot,file,source_in,source_out,record_in,record_out,volume_percent", ...rows].join("\n") + "\n";
+}
+
+/** The clip's file name in a download: its place in the film first, so a folder sorts in order. */
+export const clipFileName = (title: string, n: number, code: string, ext: string) => `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "episode"}_${String(n).padStart(3, "0")}_${code.replace("#", "")}.${ext}`;

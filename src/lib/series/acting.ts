@@ -42,7 +42,7 @@ export function sequencesOf(sc: Scene): Sequence[] {
 const PAUSE_ELLIPSIS = 0.7;
 const PAUSE_SENTENCE = 0.4;
 /** the breath before a line */
-const LINE_LEAD = 0.5;
+export const LINE_LEAD = 0.5;
 
 /** How long a spoken line takes, pauses included (Korean ≈ 4.5 syllables a second, other writing ≈ 2.7 words). */
 export function speechSeconds(text: string): number {

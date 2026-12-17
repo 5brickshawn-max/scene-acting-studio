@@ -14,7 +14,7 @@ import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
 import { GenBox, useMissingAssets } from "./visual";
 
-type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "board">;
+type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "edit" | "board">;
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
 const REF_KIND = { character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
 const inputOf = (j: JobView) => (j.input ?? {}) as { sceneId?: string; seqId?: string };

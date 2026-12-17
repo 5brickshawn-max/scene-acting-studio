@@ -38,6 +38,7 @@ import { DocHeader, DocNotices } from "./doc-frame";
 import { ShotsStage } from "./shots-stage";
 import { ActingStage } from "./acting-stage";
 import { VideoStage } from "./video-stage";
+import { EditStage } from "./edit-stage";
 import { usePictureNudge } from "./visual";
 import { AiButton, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
 
@@ -71,7 +72,7 @@ export function EpisodeEditor(props: {
 }) {
   const doc = useDoc<EpisodeData, EpEdit>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
-  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.acting ? "video" : props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
+  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.video ? "edit" : props.initialData.approved.acting ? "video" : props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
   const { series, number } = props;
@@ -185,8 +186,13 @@ export function EpisodeEditor(props: {
           </StageShell>
         )}
         {view === "video" && (
-          <StageShell {...shell("video")} help="시퀀스마다 영상을 만듭니다. 한 번 만든 영상이 테이크이고, 마음에 드는 테이크를 채택합니다. 영상 모델에는 앞 단계의 프롬프트와 참고 그림(캐릭터 시트·장소·소품)만 보냅니다.">
+          <StageShell {...shell("video")} next={{ label: "편집·내보내기", go: () => go("edit") }} help="시퀀스마다 영상을 만듭니다. 한 번 만든 영상이 테이크이고, 마음에 드는 테이크를 채택합니다. 영상 모델에는 앞 단계의 프롬프트와 참고 그림(캐릭터 시트·장소·소품)만 보냅니다.">
             <VideoStage doc={doc} series={series} />
+          </StageShell>
+        )}
+        {view === "edit" && (
+          <StageShell {...shell("edit")} help="채택한 테이크를 순서대로 이어 한 편으로 만듭니다. 클립의 앞뒤를 자르고, 대사 자막과 음악을 넣어, 한 파일로 내보냅니다.">
+            <EditStage doc={doc} series={series} title={`${series.title || "작품"} ${number || d.number}화`} />
           </StageShell>
         )}
         {view === "script" && (
