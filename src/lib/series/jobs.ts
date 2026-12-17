@@ -27,7 +27,7 @@ import {
 import { BODY_KEYS, FigSchema, POSES, PROP_KEYS, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES, actorsOf, aspectOf, nearestLens, planCam, type Dummies, type Fig } from "./board";
 
 export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets"] as const;
-export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots", "ep_acting"] as const;
+export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots", "ep_acting", "ep_review"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
 export const isPlanJob = (k: string): k is PlanJob => (PLAN_JOBS as readonly string[]).includes(k);
@@ -47,6 +47,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   ep_script: "대본 쓰기",
   ep_shots: "쇼트 분할",
   ep_acting: "연기 설계",
+  ep_review: "테이크 검수",
 };
 
 /** What a job's request carries besides its kind. */
@@ -59,6 +60,10 @@ export const PlanInput = z.object({
   sceneIds: z.array(z.string().max(64)).max(40).optional(),
   /** sx_char_look: whose reference pictures to read */
   characterId: z.string().max(64).optional(),
+  /** ep_review: the sequence and its take, and the stills taken from the clip (shot = number in the scene, at = seconds in the clip) */
+  seqId: z.string().max(64).optional(),
+  takeId: z.string().max(64).optional(),
+  frames: z.array(z.object({ assetId: z.string().max(64), shot: z.number().int().min(1).max(200), at: z.number().min(0).max(120) })).max(12).optional(),
 });
 export type PlanInputT = z.infer<typeof PlanInput>;
 
@@ -205,6 +210,18 @@ export const PLAN_OUT = {
         ),
       }),
     ),
+  }),
+  ep_review: z.object({
+    verdict: z.enum(["ok", "fix", "redo"]).describe("ok: 이대로 써도 좋음 / fix: 작은 문제가 있지만 쓸 수 있음 / redo: 다시 만들어야 함(인물이 다른 사람이 됨, 쇼트가 빠짐, 큰 결함)"),
+    summary: z.string().describe("한국어 2~3문장: 이 테이크의 전체 평가와 가장 큰 문제"),
+    shots: z.array(
+      z.object({
+        shot: z.number().int().describe("쇼트 번호 (요청에 적힌 그대로)"),
+        ok: z.boolean().describe("이 쇼트가 쇼트 목록대로이고 결함이 없으면 true"),
+        note: z.string().describe("한국어 한두 문장: 무엇이 맞고 무엇이 다른지, 구체적으로(어느 인물의 무엇). 문제가 없으면 짧게"),
+      }),
+    ),
+    fix: z.string().describe("다음 테이크의 프롬프트에 덧붙일 지시, 영어 1~3문장 (400자 이내). 일어나야 할 일을 긍정문으로, 쇼트 번호와 인물 이름을 넣어. verdict가 ok면 빈 문자열"),
   }),
   ep_acting: z.object({
     summary: z.string().describe("팀에게 알릴 것(한국어): 대사가 쇼트 길이를 넘는 곳, 쇼트 설명과 대본이 어긋나는 곳. 없으면 빈 문자열"),
@@ -378,6 +395,19 @@ function spread(figs: Fig[]): Fig[] {
 
 /** `series`: the episode's series (names to ids, the frame's shape) — needed by ep_shots only. */
 export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT = {}, series?: SeriesData): EpisodeData {
+  if (kind === "ep_review") {
+    // the answer is kept with its take; nothing else changes
+    const o = PLAN_OUT.ep_review.parse(output);
+    const review = { verdict: o.verdict, summary: clip(o.summary, 600), shots: o.shots.slice(0, 12).map((x) => ({ shot: x.shot, ok: x.ok, note: clip(x.note, 400) })), fix: o.verdict === "ok" ? "" : clip(o.fix, 600) };
+    return {
+      ...d,
+      scenes: d.scenes.map((sc) => {
+        const c = input.seqId ? sc.clips[input.seqId] : undefined;
+        if (!c || !(input.sceneIds ?? [sc.id]).includes(sc.id) || !c.takes.some((t) => t.assetId === input.takeId)) return sc;
+        return { ...sc, clips: { ...sc.clips, [input.seqId!]: { ...c, takes: c.takes.map((t) => (t.assetId === input.takeId ? { ...t, review } : t)) } } };
+      }),
+    };
+  }
   if (kind === "ep_acting") {
     const o = PLAN_OUT.ep_acting.parse(output);
     const asked = new Set(input.sceneIds ?? d.scenes.map((sc) => sc.id));

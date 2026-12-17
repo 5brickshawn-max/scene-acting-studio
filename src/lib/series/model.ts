@@ -499,15 +499,28 @@ export const TakeSchema = z.object({
   at: s(40),
   /** 검수 메모 */
   note: s(300),
+  /** AI 검수: what the AI saw in stills of this take, against the shot list and the reference pictures */
+  review: z
+    .object({
+      verdict: z.enum(["", "ok", "fix", "redo"]).default(""),
+      summary: s(600),
+      shots: z.array(z.object({ shot: z.number().int(), ok: z.boolean(), note: s(400) })).max(12).default([]),
+      /** English: what to add to the prompt of the next take */
+      fix: s(600),
+    })
+    .default({ verdict: "", summary: "", shots: [], fix: "" }),
 });
+export const REVIEW_LABEL = { "": "", ok: "AI 검수: 좋음", fix: "AI 검수: 작은 문제", redo: "AI 검수: 다시 만들기 권함" } as const;
 export type Take = z.infer<typeof TakeSchema>;
 export const ClipSchema = z.object({
   takes: z.array(TakeSchema).max(MAX_TAKES).default([]),
   /** 채택한 테이크 (asset id) */
   pick: s(64),
+  /** English: corrections added to the prompt of the next take (from a review, or the team's own) */
+  fix: s(800),
 });
 export type Clip = z.infer<typeof ClipSchema>;
-export const NO_CLIP: Clip = { takes: [], pick: "" };
+export const NO_CLIP: Clip = { takes: [], pick: "", fix: "" };
 
 export const SceneSchema = z.object({
   id: z.string(),
@@ -744,7 +757,8 @@ export function sceneSeqIds(sc: Scene): string[] {
 }
 
 /** 테이크 추가: a finished clip goes to its sequence; the first one is picked. */
-export function addTake(d: EpisodeData, sceneId: string, seqId: string, take: Take): EpisodeData {
+export function addTake(d: EpisodeData, sceneId: string, seqId: string, made: z.input<typeof TakeSchema>): EpisodeData {
+  const take = TakeSchema.parse(made);
   return {
     ...d,
     scenes: d.scenes.map((sc) => {
@@ -752,7 +766,7 @@ export function addTake(d: EpisodeData, sceneId: string, seqId: string, take: Ta
       const c = sc.clips[seqId] ?? NO_CLIP;
       if (c.takes.some((t) => t.assetId === take.assetId)) return sc;
       const takes = [...c.takes, take].slice(-MAX_TAKES);
-      return { ...sc, clips: { ...sc.clips, [seqId]: { takes, pick: takes.some((t) => t.assetId === c.pick) ? c.pick : take.assetId } } };
+      return { ...sc, clips: { ...sc.clips, [seqId]: { ...c, takes, pick: takes.some((t) => t.assetId === c.pick) ? c.pick : take.assetId } } };
     }),
   };
 }

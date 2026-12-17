@@ -155,7 +155,7 @@ export function SeriesEditor(props: {
             </button>
           </div>
           <p className="text-[13px] text-muted">
-            다음 업데이트: 자동 검수 · 키프레임(선택)
+            다음 업데이트: 키프레임(선택) · 전환·타이틀
           </p>
         </nav>
         <div className="min-w-0 space-y-4">

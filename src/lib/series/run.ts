@@ -21,7 +21,8 @@ import {
   type SeriesData,
 } from "./model";
 import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
-import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencesOf, shotLines, speechSeconds } from "./acting";
+import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencePrompt, sequencesOf, shotLines, speechSeconds } from "./acting";
+import { SIZE_LABEL } from "./board";
 import { ANGLE_LABEL, MOVE_LABEL } from "./board";
 
 export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오의 수석 작가이자 스토리 에디터입니다. 팀과 함께 아이디어 → 로그라인 → 세계관·배경 → 시놉시스·회차 구성 → 캐릭터 → 회차별 씬 구성 → 대본 → 쇼트 분할 → 연기 설계 순서로 작품을 개발합니다. 완성된 쇼트와 연기는 AI 영상 생성으로 넘어가 애니메이션이 됩니다.
@@ -238,6 +239,39 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
   }${note(input)}`;
 }
 
+/**
+ * AI 검수: stills of a generated take against what was asked for. The pictures go first — the references the clip
+ * was made from, then the stills in order — and the text lists what each shot should show.
+ */
+export function reviewRequest(ep: EpisodeData, series: SeriesData, input: PlanInputT) {
+  const sceneIndex = ep.scenes.findIndex((sc) => (input.sceneIds ?? []).includes(sc.id));
+  const sc = ep.scenes[sceneIndex];
+  const seq = sc ? sequencesOf(sc).find((q) => q.id === input.seqId) : undefined;
+  const take = sc && seq ? sc.clips[seq.id]?.takes.find((t) => t.assetId === input.takeId) : undefined;
+  const frames = input.frames ?? [];
+  if (!sc || !seq || !take) throw new Error("검수할 테이크를 찾을 수 없습니다(쇼트가 다시 나뉘었거나 테이크를 뺐습니다).");
+  if (!frames.length) throw new Error("테이크에서 뽑은 장면이 없습니다. 다시 시도하세요.");
+  const built = sequencePrompt(series, ep, sc, seq);
+  const name = new Map(series.characters.map((c) => [c.id, c.name.trim()]));
+  const kind = { character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
+  const items = [
+    ...built.refs.map((r) => ({ assetId: r.assetId, label: `[참고 그림 ${r.n} — ${kind[r.kind]} ${r.name}: 영상은 이 그림대로여야 합니다]` })),
+    ...frames.map((f) => ({ assetId: f.assetId, label: `[테이크의 장면 — 쇼트 ${f.shot}, 영상의 ${f.at}초]` })),
+  ];
+  let from = 0;
+  const shots = seq.shots
+    .map((sh, k) => {
+      const no = seq.first + k + 1;
+      const at = `${Math.round(from * 10) / 10}~${Math.round((from + sh.seconds) * 10) / 10}초`;
+      from += sh.seconds;
+      const said = shotLines(sc, sh);
+      return `쇼트 ${no} (${at}): ${SIZE_LABEL[sh.size]} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]}\n  화면에 있어야 하는 인물: ${sh.characterIds.map((id) => name.get(id)).filter(Boolean).join(", ") || "없음"}\n  설명: ${sh.description}${sh.acting.ko ? `\n  연기: ${sh.acting.ko}` : ""}${said.length ? `\n  대사하는 인물: ${[...new Set(said.map((b) => b.character))].join(", ")}` : ""}`;
+    })
+    .join("\n");
+  const text = `[작품]\n${series.title} · ${FORMAT_LABEL[series.format]} · 화면비 ${FORMAT_ASPECT[series.format]}${series.style.description ? `\n화풍: ${series.style.description}` : ""}\n\n[이 시퀀스의 쇼트 목록 — 영상은 이대로 만들어져야 합니다]\n${sceneHeading(sc, sceneIndex)}\n${shots}\n\n위의 '테이크의 장면'은 AI 영상 모델이 이 시퀀스를 만든 영상(${take.seconds}초)에서 뽑은 정지 화면입니다. 당신은 검수 담당입니다. 쇼트마다 다음을 확인하세요.\n- 인물: 참고 그림과 같은 사람인가(얼굴, 머리, 의상, 몸의 비율). 화면에 있어야 하는 인물만 있는가. 인물이 서로 섞이거나 둘로 늘지 않았는가.\n- 쇼트 설정: 사이즈와 앵글이 목록과 같은가.\n- 내용: 설명과 연기에 적힌 자세·동작·표정이 정지 화면에서 보이는가.\n- 장소·소품: 참고 그림의 장소이고, 소품이 그 모양인가.\n- 결함: 뭉개진 얼굴이나 손, 손가락·팔다리 수, 화면 속 글자·자막·로고·워터마크, 참고 그림(시트의 여러 포즈, 흰 배경)이 화면에 그대로 나옴.\n- 컷: 장면의 시간에 그 쇼트가 아니라 앞뒤 쇼트의 내용이 보이면 컷이 제때 바뀌지 않은 것입니다.\n- 이어짐: 쇼트 사이에 의상, 머리, 소품, 좌우 위치가 바뀌지 않았는가.\n\n정지 화면으로 알 수 없는 것(소리, 대사, 입 모양, 움직임의 매끄러움, 카메라 움직임)은 판단하지 말고 언급하지도 마세요. 화풍의 작은 차이나 취향의 문제는 문제로 세지 않습니다. 장면이 없는 쇼트는 shots에 넣지 마세요.${note(input)}`;
+  return { items, text };
+}
+
 export async function runPlanJob(jobId: string) {
   const sb = supabaseAdmin();
   const { data: job } = await sb.from("ai_jobs").select("id, project_id, kind, input, based_on_version").eq("id", jobId).maybeSingle<JobRow>();
@@ -272,12 +306,19 @@ export async function runPlanJob(jobId: string) {
       if (series.recovered) throw new Error("이 회차의 작품(시리즈)을 읽지 못했습니다.");
       src = await sourceText(series.data);
       const at = series.data.episodes.findIndex((e) => e.projectId === job.project_id);
-      text = episodeRequest(kind, read.data, at >= 0 ? at + 1 : read.data.number, series.data, src, job.input ?? {});
+      if (kind === "ep_review") {
+        // stills are read at a smaller size: a dozen pictures, and the faults looked for are not fine detail
+        const r = reviewRequest(read.data, series.data, job.input ?? {});
+        src = "";
+        text = r.text;
+        pictures = await imageBlocks(r.items, 1024);
+        if (pictures.length < r.items.length * 2) throw new Error("테이크의 장면이나 참고 그림을 읽지 못했습니다. 다시 시도하세요.");
+      } else text = episodeRequest(kind, read.data, at >= 0 ? at + 1 : read.data.number, series.data, src, job.input ?? {});
     } else throw new Error("이 작업은 시리즈 작품에서만 쓸 수 있습니다.");
 
     // the scenario comes first and is the same for every job of the series: cached, so the next stage reads it cheaply
     const content = [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), ...pictures, { type: "text" as const, text }];
-    const result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], "medium", deadline);
+    const result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], kind === "ep_review" ? "high" : "medium", deadline);
     const u = result.usage;
     console.info(`[ai] ${kind} (${u.model}): input ${u.input} (cache read ${u.cacheRead}, cache write ${u.cacheWrite}), output ${u.output}`);
     await sb

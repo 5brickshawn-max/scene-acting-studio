@@ -444,3 +444,47 @@ export function saveBlob(blob: Blob, name: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/**
+ * Stills of a clip at the given times (seconds), as JPEGs no longer than `side` pixels — what the AI review looks at.
+ * The clip must be readable by the page (same origin, or served with CORS).
+ */
+export async function captureFrames(url: string, times: number[], side = 960): Promise<Blob[]> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`영상을 내려받지 못했습니다(${res.status}). 화면을 새로 고친 뒤 다시 시도하세요.`);
+  const src = URL.createObjectURL(await res.blob());
+  const el = document.createElement("video");
+  el.muted = true;
+  el.playsInline = true;
+  el.preload = "auto";
+  try {
+    await new Promise<void>((ok, no) => {
+      el.addEventListener("loadeddata", () => ok(), { once: true });
+      el.addEventListener("error", () => no(new Error("이 브라우저가 영상을 읽지 못했습니다.")), { once: true });
+      el.src = src;
+    });
+    const k = Math.min(1, side / Math.max(el.videoWidth, el.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(el.videoWidth * k);
+    canvas.height = Math.round(el.videoHeight * k);
+    const g = canvas.getContext("2d")!;
+    const out: Blob[] = [];
+    for (const t of times) {
+      const to = Math.max(0, Math.min(t, (isFinite(el.duration) ? el.duration : t) - 0.05));
+      await new Promise<void>((ok) => {
+        const timer = setTimeout(ok, 4000);
+        el.addEventListener("seeked", () => (clearTimeout(timer), ok()), { once: true });
+        el.currentTime = to;
+      });
+      g.drawImage(el, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+      if (!blob) throw new Error("영상에서 장면을 뽑지 못했습니다.");
+      out.push(blob);
+    }
+    return out;
+  } finally {
+    el.removeAttribute("src");
+    el.load();
+    URL.revokeObjectURL(src);
+  }
+}

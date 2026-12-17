@@ -270,6 +270,7 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     meta?.scene.trim() ? `THE SCENE: ${sentence(meta.scene)}` : "",
     meta?.start.trim() ? `FIRST FRAME: ${sentence(meta.start)}` : "",
     `SHOTS:\n${shots.join("\n\n")}`,
+    sc.clips[seq.id]?.fix.trim() ? `CORRECTIONS (an earlier take got these wrong; get them right this time): ${sentence(sc.clips[seq.id].fix)}` : "",
     [`FACE AND BODY: ${ORDER_LINE}`, BREATH_BLINK, MOVING_HOLDS, ...[...usedChange].sort().map((c) => CHANGE_DEF[c])].join("\n"),
     `${hasSpeech ? `The lines are spoken exactly as written, in ${LANG_EN[language.replace(/\s+/g, "")] ?? language}, by the character named, lips in sync; nobody else's mouth moves. ` : "No dialogue. "}${NO_MUSIC}`,
     "No on-screen text, captions, subtitles, logos or watermarks.",
@@ -281,6 +282,22 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const target = PROMPT_TARGET + PROMPT_PER_SHOT * Math.max(0, seq.shots.length - 3);
   if (prompt.length > target) warnings.push(`프롬프트가 ${prompt.length.toLocaleString()}자입니다. ${target.toLocaleString()}자를 넘으면 영상 모델이 뒤쪽 지시를 흘리기 쉽습니다: 시퀀스를 나누거나 연기 글을 줄이세요.`);
   return { prompt, refs, voices, warnings, target, designed };
+}
+
+/**
+ * AI 검수: where stills are taken from a clip — two per shot (early and late in it), one per shot when the sequence
+ * has many. `shot` is the shot's number in the scene.
+ */
+export function reviewTimes(seq: Sequence, clipSeconds: number): { shot: number; at: number }[] {
+  const out: { shot: number; at: number }[] = [];
+  const end = Math.max(0.2, (clipSeconds || seq.seconds) - 0.1);
+  const marks = seq.shots.length > 5 ? [0.6] : [0.3, 0.85];
+  let from = 0;
+  seq.shots.forEach((sh, k) => {
+    for (const m of marks) out.push({ shot: seq.first + k + 1, at: Math.round(Math.min(end, from + sh.seconds * m) * 100) / 100 });
+    from += sh.seconds;
+  });
+  return out.slice(0, 12);
 }
 
 /** A scene's script time against its shots, for the AI's request. */

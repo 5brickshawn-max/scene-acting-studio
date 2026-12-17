@@ -5,8 +5,10 @@
  * team picks one per sequence. The picked takes play in order as the episode.
  */
 import { useMemo, useState } from "react";
-import { MAX_TAKES, NO_CLIP, fmtSeconds, pickedClips, sceneHeading, sceneSeqIds, shotCode, textMark, type EpisodeData, type Scene, type SeriesData, type Take } from "@/lib/series/model";
-import { sequencePrompt, sequencesOf, type Sequence } from "@/lib/series/acting";
+import { MAX_TAKES, NO_CLIP, REVIEW_LABEL, fmtSeconds, pickedClips, sceneHeading, sceneSeqIds, shotCode, textMark, type EpisodeData, type Scene, type SeriesData, type Take } from "@/lib/series/model";
+import { reviewTimes, sequencePrompt, sequencesOf, type Sequence } from "@/lib/series/acting";
+import { uploadAsset } from "@/lib/upload";
+import { captureFrames } from "./reel";
 import { VIDEO_MODELS } from "@/lib/higgsfield/models";
 import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, SERIES_VIDEO_MODELS, clipSeconds, sendsVoices, seriesResolution, seriesResolutions, seriesVideoModel, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
 import type { JobView } from "@/lib/types";
@@ -130,6 +132,36 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
   );
 }
 
+/** What the AI review said about a take. */
+function TakeReview({ t, canEdit, used, onUse }: { t: Take; canEdit: boolean; used: boolean; onUse: () => void }) {
+  const r = t.review;
+  if (!r.verdict) return null;
+  return (
+    <div className={`rounded-md border p-2 space-y-1.5 text-[13px] ${r.verdict === "ok" ? "border-line bg-[#f3f8ee]" : r.verdict === "redo" ? "border-[#e6b8a8] bg-[#fdf1ec]" : "border-line bg-[#fdf8e7]"}`}>
+      <p>
+        <b>{REVIEW_LABEL[r.verdict]}</b> — {r.summary}
+      </p>
+      {r.shots.some((x) => !x.ok) && (
+        <ul className="space-y-0.5">
+          {r.shots.filter((x) => !x.ok).map((x) => (
+            <li key={x.shot}>
+              <b>C{String(x.shot).padStart(2, "0")}</b>
+              {" "}{x.note}
+            </li>
+          ))}
+        </ul>
+      )}
+      {r.fix && (
+        <div className="flex flex-wrap items-start gap-2">
+          <p lang="en" className="flex-1 min-w-[180px] text-muted">→ {r.fix}</p>
+          {canEdit && <button className="btn btn-sm" disabled={used} onClick={onUse}>{used ? "지시에 넣음" : "다음 테이크 지시에 넣기"}</button>}
+        </div>
+      )}
+      <p className="text-muted">정지 화면만 본 결과입니다. 소리·대사·입 모양·움직임은 직접 확인하세요.</p>
+    </div>
+  );
+}
+
 /** One stored clip, playable. */
 function Clip({ id, label, autoPlay, onEnded }: { id: string; label: string; autoPlay?: boolean; onEnded?: () => void }) {
   const { assets } = usePlan();
@@ -180,7 +212,29 @@ function EpisodeReel({ d, picked, total }: { d: EpisodeData; picked: ReturnType<
 
 function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; sceneIndex: number; seq: Sequence; no: number; model: SeriesVideoModel; resolution: string; voices: boolean; canEdit: boolean; setScene: (fn: (sc: Scene) => Scene) => void }) {
   const { series, sc, seq, canEdit, model } = p;
-  const { assets } = usePlan();
+  const { assets, jobs, ask, workspaceId, projectId } = usePlan();
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  /** AI 검수: stills of the take go to the AI with the shot list and the reference pictures */
+  async function review(t: Take) {
+    const a = assets.get(t.assetId);
+    if (!a || reviewing) return;
+    setReviewing(t.assetId);
+    setReviewError(null);
+    try {
+      const times = reviewTimes(seq, t.seconds);
+      const stills = await captureFrames(a.url, times.map((x) => x.at));
+      const frames = [];
+      for (let i = 0; i < stills.length; i++) {
+        const up = await uploadAsset({ file: new File([stills[i]], `검수 장면 쇼트${times[i].shot} ${times[i].at}초.jpg`, { type: "image/jpeg" }), kind: "acting_ref", workspaceId, projectId });
+        frames.push({ assetId: up.id, shot: times[i].shot, at: times[i].at });
+      }
+      if (!(await ask("ep_review", { sceneIds: [sc.id], seqId: seq.id, takeId: t.assetId, frames }))) setReviewError("AI 요청을 보내지 못했습니다. 저장 상태와 오늘의 AI 한도를 확인하세요.");
+    } catch (e) {
+      setReviewError(e instanceof Error ? e.message : "검수를 시작하지 못했습니다.");
+    }
+    setReviewing(null);
+  }
   const built = useMemo(() => sequencePrompt(series, p.ep, sc, seq, { voices: p.voices }), [series, p.ep, sc, seq, p.voices]);
   const mark = useMemo(() => textMark(built.prompt), [built.prompt]);
   const [show, setShow] = useState(false);
@@ -231,6 +285,13 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
       ))}
       {Math.abs(length - seq.seconds) > 0.6 && <p className="text-[13px] text-warn">⚠ {vm.label}은(는) {vm.minDuration}~{vm.maxDuration}초 길이만 만듭니다. 이 시퀀스({fmtSeconds(seq.seconds)})는 {length}초로 만들어집니다.</p>}
       {show && <pre className="whitespace-pre-wrap text-[13px] leading-relaxed bg-[#f6f7f3] rounded-md p-3 max-h-[50vh] overflow-auto">{built.prompt}</pre>}
+      {(clip.takes.length > 0 || clip.fix) && (
+        <label className="block">
+          <span className="field-label">다음 테이크에 덧붙일 지시 <span className="font-normal text-muted">(영어 — 프롬프트의 CORRECTIONS에 들어갑니다. 검수 결과에서 넣거나 직접 씁니다)</span></span>
+          <textarea className="textarea !min-h-[40px] text-[13px]" lang="en" rows={clip.fix ? 3 : 1} maxLength={800} value={clip.fix} disabled={!canEdit} placeholder="예: In shot 2, Dad's jacket stays the green one of image 2." onChange={(e) => setClip((c) => ({ ...c, fix: e.target.value }))} />
+        </label>
+      )}
+      {reviewError && <p className="notice notice-error" role="alert">{reviewError}</p>}
       <GenBox
         what="영상"
         counts
@@ -256,7 +317,22 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
                   {t.mark && t.mark !== mark && <span className="pill pill-warn" title="이 테이크를 만든 뒤 쇼트·연기·참고 그림이 바뀌었습니다">프롬프트가 바뀌기 전</span>}
                 </div>
                 <input className="input !min-h-8 text-[13px]" value={t.note} maxLength={300} disabled={!canEdit} placeholder="검수 메모 (예: 2번 쇼트 손 모양 이상)" aria-label={`테이크 ${n + 1} 검수 메모`} onChange={(e) => patchTake(t.assetId, { note: e.target.value })} />
+                <TakeReview t={t} canEdit={canEdit} used={clip.fix.includes(t.review.fix.trim()) && Boolean(t.review.fix.trim())} onUse={() => setClip((c) => ({ ...c, fix: [c.fix.trim(), t.review.fix.trim()].filter(Boolean).join(" ").slice(0, 800) }))} />
                 <div className="flex flex-wrap gap-1.5">
+                  {(() => {
+                    const job = jobs.jobs.find((j) => j.kind === "ep_review" && (j.input as { takeId?: string } | null)?.takeId === t.assetId);
+                    const busy = reviewing === t.assetId || Boolean(job && (active(job) || (job.status === "done" && job.applied_version === null)));
+                    return (
+                      <>
+                        {canEdit && (
+                          <button className="btn btn-sm btn-dark" disabled={busy || Boolean(reviewing) || !a} title="영상에서 쇼트마다 장면을 뽑아 AI가 쇼트 목록·참고 그림과 비교합니다(소리와 움직임은 보지 못합니다)" onClick={() => void review(t)}>
+                            {reviewing === t.assetId ? "장면 뽑는 중…" : busy ? "AI가 검수하는 중…" : t.review.verdict ? "다시 검수" : "AI 검수"}
+                          </button>
+                        )}
+                        {!busy && job?.status === "failed" && <span className="text-[13px] text-err w-full">{job.error ?? "검수에 실패했습니다."}</span>}
+                      </>
+                    );
+                  })()}
                   {canEdit && !on && <button className="btn btn-sm btn-primary" onClick={() => setClip((c) => ({ ...c, pick: t.assetId }))}>채택</button>}
                   {canEdit && on && <button className="btn btn-sm" onClick={() => setClip((c) => ({ ...c, pick: "" }))}>채택 취소</button>}
                   {a && <a className="btn btn-sm" href={a.url} download={a.name} target="_blank" rel="noreferrer">내려받기</a>}
@@ -264,7 +340,7 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
                     <button
                       className="btn btn-sm btn-ghost"
                       title="테이크를 이 목록에서 뺍니다(파일은 지워지지 않고, 버전 기록으로 되돌릴 수 있습니다)"
-                      onClick={() => setClip((c) => ({ takes: c.takes.filter((x) => x.assetId !== t.assetId), pick: c.pick === t.assetId ? "" : c.pick }))}
+                      onClick={() => setClip((c) => ({ ...c, takes: c.takes.filter((x) => x.assetId !== t.assetId), pick: c.pick === t.assetId ? "" : c.pick }))}
                     >
                       빼기
                     </button>

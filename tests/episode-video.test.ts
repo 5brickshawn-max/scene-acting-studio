@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { sequencePrompt, sequencesOf } from "@/lib/series/acting";
+import { reviewTimes, sequencePrompt, sequencesOf } from "@/lib/series/acting";
+import { reviewRequest } from "@/lib/series/run";
 import { addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, pickedClips, sceneSeqIds, seriesBasis, textMark, type EpisodeData, type SeriesData } from "@/lib/series/model";
-import { applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
+import { PLAN_OUT, applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
 import { clipSeconds, episodeVideoPlan, seriesResolution, seriesResolutions } from "@/lib/higgsfield/episode-plan";
 import { VIDEO_MODELS } from "@/lib/higgsfield/models";
 
@@ -157,5 +158,70 @@ describe("영상 생성: takes and the stage", () => {
     expect(epStageStatus(more, "video", mark)).toBe("approved");
     const other = { ...more, scenes: more.scenes.map((x) => ({ ...x, clips: { ...x.clips, [a]: { ...x.clips[a], pick: "v9" } } })) };
     expect(epStageStatus(other, "video", mark)).toBe("recheck");
+  });
+});
+
+describe("AI 검수: stills of a take against the shot list", () => {
+  const take = (assetId: string) => ({ assetId, model: "seedance_2_5", resolution: "720p", seconds: 11, mark: "m", at: "", note: "" });
+  it("stills: two per shot, inside the clip; one per shot when there are many", () => {
+    const { ep } = setup();
+    const [q1, q2] = sequencesOf(ep.scenes[0]);
+    expect(reviewTimes(q1, 11)).toEqual([
+      { shot: 1, at: 1.2 }, { shot: 1, at: 3.4 },
+      { shot: 2, at: 5.05 }, { shot: 2, at: 6.98 },
+      { shot: 3, at: 8.4 }, { shot: 3, at: 10.05 },
+    ]);
+    // the second sequence starts at the scene's fourth shot; a clip shorter than planned keeps the stills inside it
+    expect(reviewTimes(q2, 10).map((x) => x.shot)).toEqual([4, 4, 5, 5]);
+    expect(Math.max(...reviewTimes(q2, 10).map((x) => x.at))).toBeLessThanOrEqual(9.9);
+    const many = { ...q1, shots: Array.from({ length: 6 }, () => ({ ...q1.shots[0], seconds: 2 })) };
+    expect(reviewTimes(many, 12)).toHaveLength(6);
+  });
+
+  it("the request shows the references first, then the stills, and lists what each shot should show", () => {
+    const { series, ep } = setup();
+    const sc = ep.scenes[0];
+    const [a] = sceneSeqIds(sc);
+    const d = addTake(ep, sc.id, a, take("v1"));
+    const input = { sceneIds: [sc.id], seqId: a, takeId: "v1", frames: [{ assetId: "f1", shot: 1, at: 1.2 }, { assetId: "f2", shot: 2, at: 5.05 }] };
+    const r = reviewRequest(d, series, input);
+    expect(r.items.map((i) => i.assetId)).toEqual(["sheet-hana", "img-dad", "pic-캠핑장", "pic-손전등", "f1", "f2"]);
+    expect(r.items[0].label).toContain("캐릭터 하나");
+    expect(r.items[4].label).toBe("[테이크의 장면 — 쇼트 1, 영상의 1.2초]");
+    expect(r.text).toContain("쇼트 2 (4~7.5초): 바스트");
+    expect(r.text).toContain("화면에 있어야 하는 인물: 아빠");
+    expect(r.text).toContain("대사하는 인물: 아빠");
+    expect(r.text).toContain("소리, 대사, 입 모양");
+    expect(() => reviewRequest(d, series, { ...input, takeId: "gone" })).toThrow("검수할 테이크를 찾을 수 없습니다");
+    expect(() => reviewRequest(d, series, { ...input, frames: [] })).toThrow("장면이 없습니다");
+  });
+
+  it("the answer is kept with its take; its correction goes into the next take's prompt", () => {
+    const { series, ep } = setup();
+    const sc = ep.scenes[0];
+    const [a] = sceneSeqIds(sc);
+    let d = addTake(addTake(ep, sc.id, a, take("v1")), sc.id, a, take("v2"));
+    const out = { verdict: "fix", summary: "아빠의 옷 색이 2번 쇼트에서 달라졌습니다.", shots: [{ shot: 1, ok: true, note: "좋음" }, { shot: 2, ok: false, note: "아빠의 재킷이 파란색으로 바뀜" }], fix: "In shot 2, Dad wears the green jacket of image 2." };
+    expect(PLAN_OUT.ep_review.safeParse(out).success).toBe(true);
+    d = applyEpisodeJob(d, "ep_review", out, { sceneIds: [sc.id], seqId: a, takeId: "v2" }, series);
+    const c = d.scenes[0].clips[a];
+    expect(c.takes[0].review.verdict).toBe("");
+    expect(c.takes[1].review).toMatchObject({ verdict: "fix", fix: out.fix });
+    expect(c.takes[1].review.shots[1]).toEqual({ shot: 2, ok: false, note: "아빠의 재킷이 파란색으로 바뀜" });
+    expect(c.pick).toBe("v1");
+    // a take that is gone: nothing changes
+    expect(applyEpisodeJob(d, "ep_review", out, { sceneIds: [sc.id], seqId: a, takeId: "gone" }, series)).toEqual(d);
+    // "ok" carries no correction
+    const ok = applyEpisodeJob(d, "ep_review", { ...out, verdict: "ok" }, { sceneIds: [sc.id], seqId: a, takeId: "v1" }, series);
+    expect(ok.scenes[0].clips[a].takes[0].review).toMatchObject({ verdict: "ok", fix: "" });
+    // the team puts the correction into the sequence: the next prompt carries it, and older takes show as made before it
+    const before = sequencePrompt(series, d, d.scenes[0], sequencesOf(d.scenes[0])[0]).prompt;
+    const fixed = { ...d, scenes: d.scenes.map((x) => ({ ...x, clips: { ...x.clips, [a]: { ...x.clips[a], fix: out.fix } } })) };
+    const after = sequencePrompt(series, fixed, fixed.scenes[0], sequencesOf(fixed.scenes[0])[0]).prompt;
+    expect(before).not.toContain("CORRECTIONS");
+    expect(after).toContain("CORRECTIONS (an earlier take got these wrong; get them right this time): In shot 2, Dad wears the green jacket of image 2.");
+    expect(after.indexOf("CORRECTIONS")).toBeGreaterThan(after.indexOf("SHOTS:"));
+    expect(textMark(after)).not.toBe(textMark(before));
+    expect(parseEpisode(JSON.parse(JSON.stringify(fixed))).scenes[0].clips[a].fix).toBe(out.fix);
   });
 });

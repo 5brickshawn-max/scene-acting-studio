@@ -194,7 +194,7 @@ describe("회차: 씬 구성과 대본", () => {
   });
 
   it("every job has an answer shape", () => {
-    expect(Object.keys(PLAN_OUT).sort()).toEqual(["ep_acting", "ep_scenes", "ep_script", "ep_shots", "sx_assets", "sx_char_look", "sx_characters", "sx_ideas", "sx_loglines", "sx_plan", "sx_scenario", "sx_style", "sx_world", "sx_world_look"]);
+    expect(Object.keys(PLAN_OUT).sort()).toEqual(["ep_acting", "ep_review", "ep_scenes", "ep_script", "ep_shots", "sx_assets", "sx_char_look", "sx_characters", "sx_ideas", "sx_loglines", "sx_plan", "sx_scenario", "sx_style", "sx_world", "sx_world_look"]);
   });
 });
 
