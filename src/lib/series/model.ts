@@ -546,14 +546,20 @@ export const SceneSchema = z.object({
 export type Scene = z.infer<typeof SceneSchema>;
 
 /** 편집: how the picked takes are cut together. Times are seconds inside the clip. */
+export const TRANSITIONS = ["cut", "dissolve", "dip"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+export const TRANSITION_LABEL: Record<Transition, string> = { cut: "바로 넘기기 (컷)", dissolve: "겹쳐 넘기기 (디졸브)", dip: "어두워졌다 밝아지기" };
 export const CutSchema = z.object({
   in: z.number().min(0).max(120).default(0),
   /** 0 = to the clip's end */
   out: z.number().min(0).max(120).default(0),
   volume: z.number().min(0).max(2).default(1),
+  /** how the film gets from the clip before into this one: a hard cut, a dissolve (the two overlap) or through black */
+  tr: z.enum(TRANSITIONS).default("cut"),
+  trSec: z.number().min(0.2).max(3).default(0.6),
 });
 export type Cut = z.infer<typeof CutSchema>;
-export const NO_CUT: Cut = { in: 0, out: 0, volume: 1 };
+export const NO_CUT: Cut = { in: 0, out: 0, volume: 1, tr: "cut", trSec: 0.6 };
 /** 자막 한 줄 (by the dialogue block's id): empty text = the line as written, at < 0 and dur 0 = timed from the shot list */
 export const SubSchema = z.object({ text: s(200), at: z.number().min(-1).max(120).default(-1), dur: z.number().min(0).max(30).default(0), hide: z.boolean().default(false) });
 export type Sub = z.infer<typeof SubSchema>;
@@ -566,6 +572,12 @@ export const EditSchema = z.object({
   music: z.object({ assetId: s(64), name: s(200), volume: z.number().min(0).max(1).default(0.25), duck: z.boolean().default(true) }).default({ assetId: "", name: "", volume: 0.25, duck: true }),
   /** seconds of fade to black and silence at the end */
   fadeOut: z.number().min(0).max(5).default(1),
+  /** seconds of fade from black at the start */
+  fadeIn: z.number().min(0).max(5).default(0),
+  /** 제목: on black before the film, or over its first seconds. Empty text = the series title; empty sub = the episode */
+  title: z.object({ on: z.boolean().default(false), text: s(80), sub: s(80), seconds: z.number().min(1).max(10).default(3), over: z.boolean().default(false) }).default({ on: false, text: "", sub: "", seconds: 3, over: false }),
+  /** 크레딧: lines on black after the film ("역할: 이름" is set as two columns) */
+  credits: z.object({ on: z.boolean().default(false), text: s(1500), seconds: z.number().min(2).max(30).default(5) }).default({ on: false, text: "", seconds: 5 }),
 });
 export type EditData = z.infer<typeof EditSchema>;
 

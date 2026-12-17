@@ -1,18 +1,23 @@
 /**
  * 이어 붙이기 (browser): plays the episode's clips one after another onto a canvas — trimmed, with subtitles, the
- * music under them and a fade at the end — and records exactly that into one file. The preview and the export are
+ * music under them, the transitions between them, a title before and credits after — and records exactly that into one file. The preview and the export are
  * the same code, so the file is what the preview showed.
  *
  * The export runs in real time (a two-minute episode takes two minutes) and needs the tab in front: browsers stop
  * drawing in a hidden tab, so the recording pauses there and goes on when the tab is back.
  */
 
-export type ReelSource = { url: string; in: number; out: number; start: number; seconds: number; volume: number };
+/** `tr` is how the film comes into the clip: a dissolve overlaps the clip before by `trSec` (its `start` is that much earlier) */
+export type ReelSource = { url: string; in: number; out: number; start: number; seconds: number; volume: number; tr?: "cut" | "dissolve" | "dip"; trSec?: number };
 export type ReelCue = { start: number; dur: number; text: string };
-export type ReelLook = { cues: ReelCue[]; subsOn: boolean; fadeOut: number };
+export type ReelTitle = { text: string; sub: string; seconds: number; over: boolean };
+export type ReelLook = { cues: ReelCue[]; subsOn: boolean; fadeOut: number; fadeIn?: number; title?: ReelTitle | null; credits?: string[] };
 export type ReelOpts = ReelLook & {
   canvas: HTMLCanvasElement;
   clips: ReelSource[];
+  /** seconds of black before the first clip (the title card) and after the last (the credits) */
+  head?: number;
+  tail?: number;
   music?: { url: string; volume: number; duck: boolean } | null;
   onTime?: (t: number) => void;
   onState?: (playing: boolean) => void;
@@ -65,6 +70,11 @@ export class Reel {
   time = 0;
   playing = false;
   readonly total: number;
+  /** where the clips start and end in the film */
+  private head: number;
+  private end: number;
+  private phase: "head" | "clips" | "tail" = "clips";
+  private last = 0;
   private o: ReelOpts;
   private g: CanvasRenderingContext2D;
   private slots = new Map<number, Slot>();
@@ -81,7 +91,10 @@ export class Reel {
   constructor(o: ReelOpts) {
     this.o = o;
     this.g = o.canvas.getContext("2d")!;
-    this.total = o.clips.reduce((t, c) => Math.max(t, c.start + c.seconds), 0);
+    this.head = o.clips.length ? Math.max(0, o.head ?? 0) : 0;
+    this.end = o.clips.reduce((t, c) => Math.max(t, c.start + c.seconds), 0);
+    this.total = this.end + (o.clips.length ? Math.max(0, o.tail ?? 0) : 0);
+    if (this.head > 0) this.phase = "head";
     if (o.music?.url) {
       const a = new Audio();
       a.crossOrigin = "anonymous";
@@ -204,7 +217,8 @@ export class Reel {
     if (this.dead) return;
     this.playing = true;
     this.o.onState?.(true);
-    void s.el.play().catch(() => {});
+    // on the title card and the credits only the clock runs
+    if (this.phase === "clips") void s.el.play().catch(() => {});
     if (this.music) {
       const d = this.music.duration;
       this.music.currentTime = d && isFinite(d) ? this.time % d : 0;
@@ -227,9 +241,10 @@ export class Reel {
     const clips = this.o.clips;
     if (!clips.length) return;
     const to = Math.max(0, Math.min(t, this.total - 0.05));
-    let i = clips.findIndex((c) => to < c.start + c.seconds);
+    const phase = to < this.head ? "head" : to >= this.end ? "tail" : "clips";
+    let i = phase === "head" ? 0 : clips.findIndex((c) => to < c.start + c.seconds);
     if (i < 0) i = clips.length - 1;
-    const local = clips[i].in + (to - clips[i].start);
+    const local = phase === "head" ? clips[0].in : phase === "tail" ? Math.max(clips[i].in, clips[i].out - 0.05) : clips[i].in + (to - clips[i].start);
     [...this.slots.keys()].forEach((k) => k !== i && this.drop(k));
     const s = this.slots.get(i);
     if (s) {
@@ -240,7 +255,11 @@ export class Reel {
         s.el.currentTime = local;
       });
     } else await this.slot(i, local).ready;
+    // inside a dissolve the clip after is under way too
+    const n = clips[i + 1];
+    if (phase === "clips" && n?.tr === "dissolve" && to >= n.start) await this.slot(i + 1, n.in + (to - n.start)).ready;
     this.idx = i;
+    this.phase = phase;
     this.time = to;
     if (was) await this.play();
   }
@@ -250,12 +269,10 @@ export class Reel {
     this.slots.get(this.idx)?.el.pause();
     const n = this.idx + 1;
     if (n >= clips.length) {
-      this.playing = false;
-      this.time = this.total;
-      this.music?.pause();
-      this.o.onTime?.(this.total);
-      this.o.onState?.(false);
-      this.o.onEnd?.();
+      if (this.total > this.end + 0.01) {
+        this.phase = "tail";
+        this.time = this.end;
+      } else this.finish();
       return;
     }
     this.idx = n;
@@ -267,49 +284,206 @@ export class Reel {
     this.drop(n - 1);
   }
 
-  private tick = () => {
+  private finish() {
+    this.playing = false;
+    this.time = this.total;
+    this.music?.pause();
+    this.o.onTime?.(this.total);
+    this.o.onState?.(false);
+    this.o.onEnd?.();
+  }
+
+  private level(s: Slot, v: number) {
+    if (s.gain && this.ctx) s.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    else s.el.volume = Math.max(0, Math.min(1, v));
+  }
+
+  /** How bright the picture is at a time (1 = as it is): the fade in, the fade out, the dips to black between clips. */
+  private light(t: number): number {
+    const { fadeOut, fadeIn = 0, clips } = this.o;
+    let k = 1;
+    if (fadeIn > 0 && t < this.head + fadeIn) k = Math.min(k, (t - this.head) / fadeIn);
+    if (fadeOut > 0 && t > this.end - fadeOut) k = Math.min(k, (this.end - t) / fadeOut);
+    for (const c of clips) {
+      if (c.tr !== "dip" || !c.trSec) continue;
+      const half = c.trSec / 2;
+      if (Math.abs(t - c.start) < half) k = Math.min(k, Math.abs(t - c.start) / half);
+    }
+    return Math.max(0, Math.min(1, k));
+  }
+
+  private tick = (now: number) => {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.tick);
+    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
+    this.last = now;
     const c = this.o.clips[this.idx];
     const s = this.slots.get(this.idx);
     if (!c || !s) return;
+    if (this.phase !== "clips") {
+      // the title card and the credits: black, timed by the clock
+      if (this.playing) this.time += dt;
+      if (this.phase === "head" && this.time >= this.head) {
+        this.time = this.head;
+        this.phase = "clips";
+        if (this.playing) void s.el.play().catch(() => {});
+      }
+      this.draw(null, null, 0, this.time);
+      this.o.onTime?.(Math.min(this.time, this.total));
+      if (this.phase === "tail" && this.playing && this.time >= this.total) this.finish();
+      return;
+    }
     const el = s.el;
     const end = Math.min(c.out, el.duration && isFinite(el.duration) ? el.duration : c.out);
     if (el.readyState >= 1) {
       const t = c.start + Math.max(0, Math.min(el.currentTime, end) - c.in);
       if (this.playing || el.readyState >= 2) this.time = Math.min(t, this.total);
     }
-    this.draw(el, this.time);
+    // a dissolve: the clip after starts under this one and comes up over it
+    const nc = this.o.clips[this.idx + 1];
+    let over: HTMLVideoElement | null = null;
+    let mix = 0;
+    if (nc?.tr === "dissolve" && nc.trSec && this.time >= nc.start) {
+      const ns = this.slot(this.idx + 1, nc.in);
+      mix = Math.max(0, Math.min(1, (this.time - nc.start) / nc.trSec));
+      over = ns.el;
+      if (this.playing && ns.el.paused && ns.el.readyState >= 2) void ns.el.play().catch(() => {});
+      this.level(ns, nc.volume * mix * this.light(this.time));
+    }
+    this.level(s, c.volume * (1 - mix) * this.light(this.time));
+    this.draw(el, over, mix, this.time);
     this.o.onTime?.(this.time);
     if (this.playing && el.readyState >= 1 && (el.currentTime >= end - 0.03 || el.ended)) this.advance();
   };
 
-  private draw(el: HTMLVideoElement, t: number) {
-    const { canvas, fadeOut, subsOn, cues } = this.o;
+  private draw(el: HTMLVideoElement | null, over: HTMLVideoElement | null, mix: number, t: number) {
+    const { canvas, fadeOut, subsOn, cues, title, credits } = this.o;
     const g = this.g;
     const W = canvas.width;
     const H = canvas.height;
-    if (el.readyState >= 2 && el.videoWidth) {
+    const put = (v: HTMLVideoElement) => {
+      const k = Math.min(W / v.videoWidth, H / v.videoHeight);
+      const w = v.videoWidth * k;
+      const h = v.videoHeight * k;
+      g.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
+    };
+    if (!el) {
       g.fillStyle = "#000";
       g.fillRect(0, 0, W, H);
-      const k = Math.min(W / el.videoWidth, H / el.videoHeight);
-      const w = el.videoWidth * k;
-      const h = el.videoHeight * k;
-      g.drawImage(el, (W - w) / 2, (H - h) / 2, w, h);
+    } else if (el.readyState >= 2 && el.videoWidth) {
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, W, H);
+      put(el);
+      if (over && mix > 0 && over.readyState >= 2 && over.videoWidth) {
+        g.globalAlpha = mix;
+        g.fillRect(0, 0, W, H);
+        put(over);
+        g.globalAlpha = 1;
+      }
     }
-    const left = this.total - t;
-    const fade = fadeOut > 0 && left < fadeOut ? Math.max(0, left / fadeOut) : 1;
-    const cue = subsOn ? cues.find((x) => t >= x.start && t < x.start + x.dur) : undefined;
-    if (cue && el.readyState >= 2) this.subtitle(cue.text, W, H);
-    if (fade < 1) {
-      g.fillStyle = `rgba(0,0,0,${1 - fade})`;
+    const cue = subsOn && el ? cues.find((x) => t >= x.start && t < x.start + x.dur) : undefined;
+    if (cue && el && el.readyState >= 2) this.subtitle(cue.text, W, H);
+    const light = el ? this.light(t) : 1;
+    if (light < 1) {
+      g.fillStyle = `rgba(0,0,0,${1 - light})`;
       g.fillRect(0, 0, W, H);
     }
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(fade, this.ctx.currentTime, 0.03);
+    // the title: on its black card, or over the first seconds of the picture
+    if (title) {
+      const from = title.over ? this.head : 0;
+      const u = t - from;
+      if (u >= 0 && u < title.seconds) this.titleCard(title, Math.max(0, Math.min(1, u / 0.5, (title.seconds - u) / 0.5)), W, H);
+    }
+    if (credits?.length && t >= this.end) this.creditLines(credits, Math.max(0, Math.min(1, (t - this.end) / 0.5)), W, H);
+    // the very end (with credits: they go to black too)
+    const tailFade = this.total > this.end + 0.01 ? Math.max(fadeOut, 0.5) : 0;
+    if (tailFade && this.total - t < tailFade) {
+      g.fillStyle = `rgba(0,0,0,${1 - Math.max(0, (this.total - t) / tailFade)})`;
+      g.fillRect(0, 0, W, H);
+    }
     if (this.musicGain && this.ctx && this.o.music) {
       const speaking = this.o.music.duck && cues.some((x) => t >= x.start - 0.2 && t < x.start + x.dur + 0.2);
-      this.musicGain.gain.setTargetAtTime(this.o.music.volume * (speaking ? 0.4 : 1), this.ctx.currentTime, 0.15);
+      const out = tailFade || fadeOut;
+      const fade = out > 0 && this.total - t < out ? Math.max(0, (this.total - t) / out) : 1;
+      this.musicGain.gain.setTargetAtTime(this.o.music.volume * (speaking ? 0.4 : 1) * fade, this.ctx.currentTime, 0.15);
     }
+  }
+
+  private titleCard(title: ReelTitle, alpha: number, W: number, H: number) {
+    const g = this.g;
+    const tall = H > W;
+    const font = (px: number, weight: number) => `${weight} ${Math.round(px)}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+    let size = tall ? W * 0.11 : H * 0.11;
+    g.font = font(size, 800);
+    let lines = wrapLines(title.text, (s) => g.measureText(s).width <= W * 0.84, 3);
+    if (lines.length > 2) {
+      size *= 0.75;
+      g.font = font(size, 800);
+      lines = wrapLines(title.text, (s) => g.measureText(s).width <= W * 0.84, 3);
+    }
+    const subSize = size * 0.42;
+    const block = lines.length * size * 1.25 + (title.sub ? subSize * 2 : 0);
+    let y = H / 2 - block / 2 + size;
+    g.save();
+    g.globalAlpha = alpha;
+    g.textAlign = "center";
+    g.textBaseline = "alphabetic";
+    g.lineJoin = "round";
+    const text = (line: string, px: number, yy: number) => {
+      if (title.over) {
+        g.strokeStyle = "rgba(0,0,0,0.85)";
+        g.lineWidth = px * 0.16;
+        g.strokeText(line, W / 2, yy);
+      }
+      g.fillStyle = "#fff";
+      g.fillText(line, W / 2, yy);
+    };
+    for (const line of lines) {
+      text(line, size, y);
+      y += size * 1.25;
+    }
+    if (title.sub) {
+      g.font = font(subSize, 600);
+      text(wrapLines(title.sub, (s) => g.measureText(s).width <= W * 0.84, 1)[0] ?? "", subSize, y + subSize * 0.5);
+    }
+    g.restore();
+  }
+
+  /** The credits, centred. "역할: 이름" is set as two columns around the middle; other lines are centred. */
+  private creditLines(lines: string[], alpha: number, W: number, H: number) {
+    const g = this.g;
+    const tall = H > W;
+    const size = Math.min(tall ? W * 0.05 : H * 0.05, (H * 0.8) / (lines.length * 1.7));
+    const font = (weight: number) => `${weight} ${Math.round(size)}px Pretendard, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+    const fit = (s: string, max: number) => {
+      let out = s;
+      while (out.length > 1 && g.measureText(out).width > max) out = out.slice(0, -1);
+      return out === s ? s : `${out.slice(0, -1)}…`;
+    };
+    g.save();
+    g.globalAlpha = alpha;
+    g.textBaseline = "alphabetic";
+    let y = H / 2 - (lines.length * size * 1.7) / 2 + size * 1.2;
+    for (const line of lines) {
+      const m = /^([^:：]{1,20})[:：]\s*(.+)$/.exec(line);
+      if (m) {
+        g.font = font(500);
+        g.textAlign = "right";
+        g.fillStyle = "rgba(255,255,255,0.6)";
+        g.fillText(fit(m[1].trim(), W * 0.4), W / 2 - size * 0.6, y);
+        g.font = font(700);
+        g.textAlign = "left";
+        g.fillStyle = "#fff";
+        g.fillText(fit(m[2].trim(), W * 0.44), W / 2 + size * 0.6, y);
+      } else if (line) {
+        g.font = font(700);
+        g.textAlign = "center";
+        g.fillStyle = "#fff";
+        g.fillText(fit(line, W * 0.9), W / 2, y);
+      }
+      y += size * 1.7;
+    }
+    g.restore();
   }
 
   private subtitle(text: string, W: number, H: number) {

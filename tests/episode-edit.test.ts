@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, sceneSeqIds, seriesBasis, type EpisodeData, type SeriesData } from "@/lib/series/model";
+import { NO_CUT, addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, sceneSeqIds, seriesBasis, type EpisodeData, type SeriesData } from "@/lib/series/model";
 import { applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
 import { clipFileName, cutListOf, reelOf, srtOf } from "@/lib/series/edit";
 import { wrapLines } from "@/app/projects/[id]/series/reel";
@@ -42,7 +42,7 @@ describe("편집: the picked takes as one film", () => {
 
   it("trims move everything after them; a trimmed-away line is left out; corrections win", () => {
     const { ep, a, b, lines } = setup();
-    let d: EpisodeData = { ...ep, edit: { ...ep.edit, cuts: { [a]: { in: 1, out: 8, volume: 0.5 }, [b]: { in: 0, out: 9.2, volume: 1 } } } };
+    let d: EpisodeData = { ...ep, edit: { ...ep.edit, cuts: { [a]: { ...NO_CUT, in: 1, out: 8, volume: 0.5 }, [b]: { ...NO_CUT, in: 0, out: 9.2, volume: 1 } } } };
     let r = reelOf(d);
     expect(r.clips.map((c) => [c.in, c.out, c.start, c.seconds, c.volume])).toEqual([[1, 8, 0, 7, 0.5], [0, 9.2, 7, 9.2, 1]]);
     expect(r.seconds).toBe(16.2);
@@ -55,7 +55,7 @@ describe("편집: the picked takes as one film", () => {
     expect(r.cues).toHaveLength(1);
     expect(r.cues[0]).toMatchObject({ text: "하나야—!", start: 1, dur: 1.5, auto: false });
     // nonsense trims fall back to the whole clip
-    r = reelOf({ ...ep, edit: { ...ep.edit, cuts: { [a]: { in: 50, out: 2, volume: 1 } } } });
+    r = reelOf({ ...ep, edit: { ...ep.edit, cuts: { [a]: { ...NO_CUT, in: 50, out: 2, volume: 1 } } } });
     expect(r.clips[0].seconds).toBeGreaterThan(0.4);
     expect(r.clips[0].out).toBe(10);
   });
@@ -76,8 +76,8 @@ describe("편집: the picked takes as one film", () => {
     expect(srt).toContain("\n\n3\n00:00:19,500 --> ");
     expect(srt).toContain("같이 가자.");
     const csv = cutListOf(r, (id) => `${id}.mp4`);
-    expect(csv.split("\n")[0]).toBe("no,shot,file,source_in,source_out,record_in,record_out,volume_percent");
-    expect(csv.split("\n")[2]).toBe("2,S#01-C03,v2.mp4,00:00:00.000,00:00:12.000,00:00:10.000,00:00:22.000,100");
+    expect(csv.split("\n")[0]).toBe("no,shot,file,source_in,source_out,record_in,record_out,volume_percent,transition_in,transition_seconds");
+    expect(csv.split("\n")[2]).toBe("2,S#01-C03,v2.mp4,00:00:00.000,00:00:12.000,00:00:10.000,00:00:22.000,100,cut,0");
     expect(clipFileName("하나와 몰리 1화", 2, "S#01-C03", "mp4")).toBe("하나와 몰리 1화_002_S01-C03.mp4");
     expect(clipFileName('a/b:c', 1, "S#01-C01", "webm")).toBe("a b c_001_S01-C01.webm");
   });
@@ -100,12 +100,59 @@ describe("편집: the picked takes as one film", () => {
     expect(epStageStatus(d, "edit", mark)).toBe("empty");
     d = approveEpStage(d, "edit", mark);
     expect(d.approvedThrough).toBe(5);
-    const cut = { ...d, edit: { ...d.edit, cuts: { [a]: { in: 1, out: 0, volume: 1 } } } };
+    const cut = { ...d, edit: { ...d.edit, cuts: { [a]: { ...NO_CUT, in: 1, out: 0, volume: 1 } } } };
     expect(epStageStatus(cut, "edit", mark)).toBe("recheck");
     expect(epStageStatus(cut, "video", mark)).toBe("approved");
     const old = JSON.parse(JSON.stringify(ep));
     delete old.edit;
     delete old.approved.edit;
     expect(parseEpisode(old).edit).toMatchObject({ subsOn: true, fadeOut: 1, cuts: {} });
+  });
+});
+
+describe("편집 5b: transitions, the title and the credits", () => {
+  it("a dissolve overlaps the two clips and shortens the film; a dip to black does not; subtitles move along", () => {
+    const { ep, b } = setup();
+    let r = reelOf({ ...ep, edit: { ...ep.edit, cuts: { [b]: { ...NO_CUT, tr: "dissolve", trSec: 1 } } } });
+    expect(r.clips.map((c) => [c.start, c.seconds, c.tr, c.trSec])).toEqual([[0, 10, "cut", 0], [9, 12, "dissolve", 1]]);
+    expect(r.seconds).toBe(21);
+    expect(r.cues[2].start).toBe(9 + 9 + 0.5);
+    r = reelOf({ ...ep, edit: { ...ep.edit, cuts: { [b]: { ...NO_CUT, tr: "dip", trSec: 1 } } } });
+    expect(r.clips[1]).toMatchObject({ start: 10, tr: "dip", trSec: 1 });
+    expect(r.seconds).toBe(22);
+    // never longer than half of either clip; the first clip has nothing before it
+    const { a } = setup();
+    r = reelOf({ ...ep, edit: { ...ep.edit, cuts: { [ep.scenes[0].shots[0].id]: { ...NO_CUT, tr: "dissolve", trSec: 2 }, [b]: { ...NO_CUT, in: 0, out: 3, tr: "dissolve", trSec: 3 } } } });
+    expect(a).toBeTruthy();
+    expect(r.clips[0]).toMatchObject({ start: 0, tr: "cut", trSec: 0 });
+    expect(r.clips[1]).toMatchObject({ trSec: 1.5, start: 8.5 });
+    expect(cutListOf(r, (id) => id).split("\n")[2]).toMatch(/,dissolve,1\.5$/);
+  });
+
+  it("the title card goes before the film and moves everything; over the picture it adds nothing; credits follow", () => {
+    const { ep } = setup();
+    const d = (edit: object) => parseEpisode({ ...ep, title: "길 잃은 밤", edit: { ...ep.edit, ...edit } });
+    let r = reelOf(d({ title: { on: true, seconds: 3 } }), "하나와 몰리");
+    expect(r.head).toBe(3);
+    expect(r.title).toEqual({ text: "하나와 몰리", sub: "1화 · 길 잃은 밤", seconds: 3, over: false });
+    expect(r.clips.map((c) => c.start)).toEqual([3, 13]);
+    expect(r.cues[0].start).toBe(7.5);
+    expect(r.seconds).toBe(25);
+    expect(srtOf(r)).toContain("00:00:07,500 -->");
+    r = reelOf(d({ title: { on: true, text: "몰리", sub: "첫 번째 이야기", over: true } }), "하나와 몰리");
+    expect(r.head).toBe(0);
+    expect(r.title).toMatchObject({ text: "몰리", sub: "첫 번째 이야기", over: true });
+    expect(r.seconds).toBe(22);
+    // credits: blank lines at the end go; without text nothing is added
+    r = reelOf(d({ credits: { on: true, text: "연출: 홍길동\n\n© 2026\n\n", seconds: 5 } }));
+    expect(r.credits).toEqual(["연출: 홍길동", "", "© 2026"]);
+    expect(r.tail).toBe(5);
+    expect(r.seconds).toBe(27);
+    expect(reelOf(d({ credits: { on: true, text: "  \n" } })).tail).toBe(0);
+    expect(reelOf(d({ credits: { on: true, text: Array.from({ length: 30 }, (_, i) => `줄 ${i}`).join("\n") } })).credits).toHaveLength(14);
+    // old documents open with everything off
+    const old = parseEpisode({ ...ep, edit: { cuts: { x: { in: 1, out: 0, volume: 1 } }, subsOn: false } });
+    expect(old.edit).toMatchObject({ fadeIn: 0, title: { on: false }, credits: { on: false }, cuts: { x: { tr: "cut", trSec: 0.6 } } });
+    expect(reelOf(old)).toMatchObject({ head: 0, tail: 0, title: null, credits: [] });
   });
 });

@@ -155,7 +155,7 @@ export function SeriesEditor(props: {
             </button>
           </div>
           <p className="text-[13px] text-muted">
-            다음 업데이트: 전환·타이틀·크레딧
+            다음 업데이트: 고화질 마스터 렌더
           </p>
         </nav>
         <div className="min-w-0 space-y-4">

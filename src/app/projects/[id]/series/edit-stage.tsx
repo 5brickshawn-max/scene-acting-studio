@@ -1,12 +1,13 @@
 "use client";
 /**
  * 편집·내보내기: the picked takes in order as one film. Each clip can be trimmed and its volume set; the lines
- * become subtitles (timed from the shot list, corrected by hand); music goes under it. What the preview plays is
+ * become subtitles (timed from the shot list, corrected by hand); music goes under it; clips can dissolve or dip
+ * to black into each other; a title opens it and credits close it. What the preview plays is
  * what the export records (reel.ts).
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { NO_CUT, NO_SUB, fmtSeconds, type Cut, type EditData, type EpisodeData, type SeriesData, type Sub } from "@/lib/series/model";
-import { clipFileName, cutListOf, reelOf, srtOf, type ReelClip } from "@/lib/series/edit";
+import { NO_CUT, NO_SUB, TRANSITIONS, TRANSITION_LABEL, fmtSeconds, type Cut, type Transition, type EditData, type EpisodeData, type SeriesData, type Sub } from "@/lib/series/model";
+import { MAX_CREDIT_LINES, clipFileName, cutListOf, reelOf, srtOf, type ReelClip } from "@/lib/series/edit";
 import { uploadAsset } from "@/lib/upload";
 import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
@@ -22,7 +23,7 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
   const { canEdit, assets, workspaceId, projectId, addAsset } = usePlan();
   const d = doc.data;
   const e = d.edit;
-  const reel = useMemo(() => reelOf(d), [d]);
+  const reel = useMemo(() => reelOf(d, series.title), [d, series.title]);
   const aspect = series.format === "shorts" ? "9:16" : "16:9";
   useMissingAssets(useMemo(() => [...reel.clips.map((c) => c.assetId), ...(e.music.assetId ? [e.music.assetId] : [])], [reel, e.music.assetId]));
   const setEdit = (fn: (x: EditData) => EditData) => doc.edit("edit", (x) => ({ ...x, edit: fn(x.edit) }));
@@ -38,10 +39,10 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const music = e.music.assetId ? assets.get(e.music.assetId) : undefined;
-  const sources = useMemo(() => reel.clips.map((c) => ({ url: assets.get(c.assetId)?.url ?? "", in: c.in, out: c.out, start: c.start, seconds: c.seconds, volume: c.volume })), [reel, assets]);
+  const sources = useMemo(() => reel.clips.map((c) => ({ url: assets.get(c.assetId)?.url ?? "", in: c.in, out: c.out, start: c.start, seconds: c.seconds, volume: c.volume, tr: c.tr, trSec: c.trSec })), [reel, assets]);
   const loaded = sources.length > 0 && sources.every((s) => s.url);
-  const key = JSON.stringify([sources, music?.url ?? "", e.music.volume, e.music.duck]);
-  const look = useMemo(() => ({ cues: reel.cues.map((c) => ({ start: c.start, dur: c.dur, text: c.text })), subsOn: e.subsOn, fadeOut: e.fadeOut }), [reel, e.subsOn, e.fadeOut]);
+  const key = JSON.stringify([sources, reel.head, reel.tail, music?.url ?? "", e.music.volume, e.music.duck]);
+  const look = useMemo(() => ({ cues: reel.cues.map((c) => ({ start: c.start, dur: c.dur, text: c.text })), subsOn: e.subsOn, fadeOut: e.fadeOut, fadeIn: e.fadeIn, title: reel.title, credits: reel.credits }), [reel, e.subsOn, e.fadeOut, e.fadeIn]);
   const lookRef = useRef(look);
   lookRef.current = look;
   const [busy, setBusy] = useState<null | { phase: "load" | "record"; done: number; of: number }>(null);
@@ -53,6 +54,8 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
     const r = new Reel({
       canvas: canvas.current,
       clips: sources,
+      head: reel.head,
+      tail: reel.tail,
       music: music?.url ? { url: music.url, volume: e.music.volume, duck: e.music.duck } : null,
       ...lookRef.current,
       onTime: (t) => {
@@ -136,7 +139,7 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
   }
 
   if (!reel.clips.length) return <p className="card p-8 text-center text-muted">먼저 ‘영상 생성’에서 시퀀스마다 테이크를 만들고 채택하세요. 채택한 테이크가 순서대로 여기에 놓입니다.</p>;
-  const cur = reel.clips.findIndex((c) => time < c.start + c.seconds - 0.001);
+  const cur = time < reel.head ? -2 : reel.clips.findIndex((c) => time < c.start + c.seconds - 0.001);
   const locked = !canEdit || Boolean(busy);
   return (
     <>
@@ -153,6 +156,11 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
           <input type="range" className="flex-1 min-w-[200px]" min={0} max={reel.seconds} step={0.05} value={Math.min(time, reel.seconds)} disabled={!loaded || Boolean(busy)} aria-label="재생 위치" onChange={(ev) => void player.current?.seek(Number(ev.target.value))} />
         </div>
         <ol className="flex gap-0.5" aria-label="클립 순서">
+          {reel.head > 0 && (
+            <li style={{ flexGrow: reel.head, flexBasis: 0 }} className="min-w-0">
+              <button className={`w-full truncate rounded px-1 py-1.5 text-[11px] font-semibold border ${time < reel.head ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-[#f1f4ec]"}`} title={`제목 · ${reel.head}초`} disabled={!loaded || Boolean(busy)} onClick={() => void player.current?.seek(0)}>제목</button>
+            </li>
+          )}
           {reel.clips.map((c, n) => (
             <li key={c.seqId} style={{ flexGrow: c.seconds, flexBasis: 0 }} className="min-w-0">
               <button
@@ -165,16 +173,29 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
               </button>
             </li>
           ))}
+          {reel.tail > 0 && (
+            <li style={{ flexGrow: reel.tail, flexBasis: 0 }} className="min-w-0">
+              <button className={`w-full truncate rounded px-1 py-1.5 text-[11px] font-semibold border ${cur < 0 ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-[#f1f4ec]"}`} title={`크레딧 · ${reel.tail}초`} disabled={!loaded || Boolean(busy)} onClick={() => void player.current?.seek(reel.seconds - reel.tail + 0.01)}>크레딧</button>
+            </li>
+          )}
         </ol>
         {error && <p className="notice notice-error" role="alert">{error}</p>}
       </div>
 
       <div className="card p-4 space-y-3">
-        <h3 className="font-bold">자막 · 음악 · 끝맺음</h3>
+        <h3 className="font-bold">자막 · 음악 · 시작과 끝</h3>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={e.subsOn} disabled={locked} onChange={(ev) => setEdit((x) => ({ ...x, subsOn: ev.target.checked }))} />
             대사를 자막으로 영상에 넣기
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            처음에 밝아지는 시간
+            <select className="select w-auto !min-h-8 !py-1" value={e.fadeIn} disabled={locked} onChange={(ev) => setEdit((x) => ({ ...x, fadeIn: Number(ev.target.value) }))}>
+              {[0, 0.5, 1, 2, 3].map((v) => (
+                <option key={v} value={v}>{v ? `${v}초` : "없음"}</option>
+              ))}
+            </select>
           </label>
           <label className="flex items-center gap-2 text-sm">
             끝에서 어두워지는 시간
@@ -214,8 +235,75 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
       </div>
 
       <div className="card p-4 space-y-3">
+        <h3 className="font-bold">제목 · 크레딧</h3>
+        <div className="rounded-lg border border-line p-3 space-y-2">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={e.title.on} disabled={locked} onChange={(ev) => setEdit((x) => ({ ...x, title: { ...x.title, on: ev.target.checked } }))} />
+            시작에 제목 넣기
+          </label>
+          {e.title.on && (
+            <>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label>
+                  <span className="field-label">제목 <span className="font-normal text-muted">(비우면 작품 제목)</span></span>
+                  <input className="input" value={e.title.text} maxLength={80} disabled={locked} placeholder={series.title || title} onChange={(ev) => setEdit((x) => ({ ...x, title: { ...x.title, text: ev.target.value } }))} />
+                </label>
+                <label>
+                  <span className="field-label">작은 글 <span className="font-normal text-muted">(비우면 회차)</span></span>
+                  <input className="input" value={e.title.sub} maxLength={80} disabled={locked} placeholder={[`${d.number}화`, d.title.trim()].filter(Boolean).join(" · ")} onChange={(ev) => setEdit((x) => ({ ...x, title: { ...x.title, sub: ev.target.value } }))} />
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+                <label className="flex items-center gap-2">
+                  <input type="radio" name="title-place" checked={!e.title.over} disabled={locked} onChange={() => setEdit((x) => ({ ...x, title: { ...x.title, over: false } }))} />
+                  검은 화면에 (영상 앞에 붙음)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name="title-place" checked={e.title.over} disabled={locked} onChange={() => setEdit((x) => ({ ...x, title: { ...x.title, over: true } }))} />
+                  첫 장면 위에 (길이 그대로)
+                </label>
+                <label className="flex items-center gap-2">
+                  보이는 시간
+                  <select className="select w-auto !min-h-8 !py-1" value={e.title.seconds} disabled={locked} onChange={(ev) => setEdit((x) => ({ ...x, title: { ...x.title, seconds: Number(ev.target.value) } }))}>
+                    {[2, 3, 4, 5, 6].map((v) => (
+                      <option key={v} value={v}>{v}초</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </>
+          )}
+        </div>
+        <div className="rounded-lg border border-line p-3 space-y-2">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={e.credits.on} disabled={locked} onChange={(ev) => setEdit((x) => ({ ...x, credits: { ...x.credits, on: ev.target.checked } }))} />
+            끝에 크레딧 넣기
+          </label>
+          {e.credits.on && (
+            <>
+              <textarea className="textarea text-sm" rows={5} maxLength={1500} value={e.credits.text} disabled={locked} placeholder={"한 줄에 하나씩 적습니다. ‘역할: 이름’은 두 칸으로 나뉩니다.\n\n연출: 홍길동\n목소리 하나: 김하나\n음악: …\n© 2026 제작사"} aria-label="크레딧" onChange={(ev) => setEdit((x) => ({ ...x, credits: { ...x.credits, text: ev.target.value } }))} />
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+                <label className="flex items-center gap-2">
+                  보이는 시간
+                  <select className="select w-auto !min-h-8 !py-1" value={e.credits.seconds} disabled={locked} onChange={(ev) => setEdit((x) => ({ ...x, credits: { ...x.credits, seconds: Number(ev.target.value) } }))}>
+                    {[3, 5, 8, 10, 15].map((v) => (
+                      <option key={v} value={v}>{v}초</option>
+                    ))}
+                  </select>
+                </label>
+                <span className="text-[13px] text-muted">
+                  검은 화면에 가운데로 놓입니다. {MAX_CREDIT_LINES}줄까지 들어갑니다(빈 줄 포함){e.credits.text.split("\n").length > MAX_CREDIT_LINES ? " — 지금은 줄이 넘쳐 뒤쪽이 잘립니다" : ""}. 음악은 크레딧 끝까지 이어집니다.
+                </span>
+              </div>
+              {!e.credits.text.trim() && <p className="text-[13px] text-warn">⚠ 내용이 비어 있어 크레딧이 들어가지 않습니다.</p>}
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="card p-4 space-y-3">
         <h3 className="font-bold">클립 <span className="font-normal text-muted">· {reel.clips.length}개 · {fmtSeconds(reel.seconds)}</span></h3>
-        <p className="text-[13px] text-muted">순서는 쇼트 순서 그대로입니다. 앞뒤를 잘라 내 컷의 타이밍을 맞추고, 자막의 시작 시간은 클립 안의 초로 적습니다(자동 값은 쇼트 길이와 대사 길이로 어림한 것이라 실제 말과 어긋날 수 있습니다).</p>
+        <p className="text-[13px] text-muted">순서는 쇼트 순서 그대로입니다. 앞뒤를 잘라 내 컷의 타이밍을 맞추고, 클립 사이는 바로 넘기거나 겹쳐 넘기거나(그만큼 전체 길이가 줄어듭니다) 어두워졌다 밝아지게 할 수 있습니다. 자막의 시작 시간은 클립 안의 초로 적습니다(자동 값은 쇼트 길이와 대사 길이로 어림한 것이라 실제 말과 어긋날 수 있습니다).</p>
         <ol className="space-y-2">
           {reel.clips.map((c, n) => (
             <li key={c.seqId} className={`rounded-lg border p-3 space-y-2 ${n === cur ? "border-accent" : "border-line"}`}>
@@ -231,6 +319,17 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
                   <input type="range" min={0} max={1.5} step={0.05} value={c.volume} disabled={locked} aria-label={`${c.code} 소리 크기`} onChange={(ev) => setCut(c.seqId, { volume: Number(ev.target.value) })} />
                   <span className="tabular-nums w-10">{Math.round(c.volume * 100)}%</span>
                 </label>
+                {n > 0 && (
+                  <label className="flex items-center gap-2">
+                    들어올 때
+                    <select className="select w-auto !min-h-8 !py-1" value={c.tr} disabled={locked} aria-label={`${c.code} 앞 전환`} onChange={(ev) => setCut(c.seqId, { tr: ev.target.value as Transition })}>
+                      {TRANSITIONS.map((k) => (
+                        <option key={k} value={k}>{TRANSITION_LABEL[k]}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {n > 0 && c.tr !== "cut" && <Num label="전환 (초)" value={c.trSec} min={0.2} max={3} disabled={locked} onChange={(v) => setCut(c.seqId, { trSec: v })} />}
                 <span className="flex-1" />
                 <button className="btn btn-sm" disabled={saving === c.seqId || !assets.has(c.assetId)} onClick={() => void saveClip(c, n)}>{saving === c.seqId ? "받는 중…" : "이 클립 내려받기"}</button>
               </div>
@@ -286,7 +385,7 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
           </p>
         )}
         <p className="text-[13px] text-muted">
-          내보내기는 이 브라우저에서 영상을 처음부터 끝까지 한 번 재생하며 녹화합니다(영상 길이만큼 걸립니다). 자막·음악·소리 크기·끝맺음이 미리 보기 그대로 들어갑니다. 파일 형식은 {type ? (type.ext === "mp4" ? "MP4" : "WebM(이 브라우저는 MP4 녹화를 지원하지 않습니다. WebM은 일부 재생기에서 앞뒤로 넘기기가 안 될 수 있으니 최신 Chrome을 권합니다)") : "— 이 브라우저는 녹화를 지원하지 않습니다. 최신 Chrome이나 Edge를 쓰세요"}.
+          내보내기는 이 브라우저에서 영상을 처음부터 끝까지 한 번 재생하며 녹화합니다(영상 길이만큼 걸립니다). 자막·음악·소리 크기·전환·제목·크레딧이 미리 보기 그대로 들어갑니다. 파일 형식은 {type ? (type.ext === "mp4" ? "MP4" : "WebM(이 브라우저는 MP4 녹화를 지원하지 않습니다. WebM은 일부 재생기에서 앞뒤로 넘기기가 안 될 수 있으니 최신 Chrome을 권합니다)") : "— 이 브라우저는 녹화를 지원하지 않습니다. 최신 Chrome이나 Edge를 쓰세요"}.
           방송·OTT 납품용 마스터는 클립과 자막 파일·편집 목록을 내려받아 편집 프로그램에서 다시 조립하는 것이 화질이 가장 좋습니다.
         </p>
       </div>

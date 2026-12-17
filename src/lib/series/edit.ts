@@ -3,7 +3,7 @@
  * subtitles of its lines. Pure: the times come from the shot list and the team's corrections; the player and the
  * export (app/projects/[id]/series/reel.ts) follow this timeline.
  */
-import { NO_CUT, NO_SUB, shotCode, type EpisodeData } from "./model";
+import { NO_CUT, NO_SUB, shotCode, type EpisodeData, type Transition } from "./model";
 import { LINE_LEAD, sequencesOf, shotLines, speechSeconds } from "./acting";
 
 /** A subtitle. `at` is seconds inside its clip (before trimming); `start` is its time in the film. */
@@ -22,17 +22,37 @@ export type ReelClip = {
   start: number;
   seconds: number;
   volume: number;
+  /** how the film comes into this clip, and for how long (0 for a cut; the first clip always starts plainly) */
+  tr: Transition;
+  trSec: number;
   /** every line of the sequence, also the hidden ones and those trimmed away (for the editor) */
   lines: Cue[];
 };
-export type Reel = { clips: ReelClip[]; seconds: number; cues: Cue[] };
+export type Reel = {
+  clips: ReelClip[];
+  /** the whole film: title card, clips, credits */
+  seconds: number;
+  cues: Cue[];
+  /** seconds of title card before the first clip, and of credits after the last */
+  head: number;
+  tail: number;
+  title: { text: string; sub: string; seconds: number; over: boolean } | null;
+  credits: string[];
+};
+export const MAX_CREDIT_LINES = 14;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function reelOf(ep: EpisodeData): Reel {
+export function reelOf(ep: EpisodeData, seriesTitle = ""): Reel {
   const clips: ReelClip[] = [];
   const cues: Cue[] = [];
-  let start = 0;
+  const e = ep.edit;
+  const titleText = e.title.text.trim() || seriesTitle.trim() || ep.title.trim();
+  const title = e.title.on && titleText ? { text: titleText, sub: e.title.sub.trim() || (e.title.text.trim() || seriesTitle.trim() ? [`${ep.number}화`, ep.title.trim()].filter(Boolean).join(" · ") : ""), seconds: e.title.seconds, over: e.title.over } : null;
+  const credits = e.credits.on ? e.credits.text.split("\n").map((l) => l.trim()).slice(0, MAX_CREDIT_LINES) : [];
+  while (credits.length && !credits[credits.length - 1]) credits.pop();
+  const head = title && !title.over ? title.seconds : 0;
+  let start = head;
   ep.scenes.forEach((sc, sceneIndex) => {
     for (const seq of sequencesOf(sc)) {
       const clip = sc.clips[seq.id];
@@ -42,6 +62,12 @@ export function reelOf(ep: EpisodeData): Reel {
       const length = take.seconds || seq.seconds;
       const cin = Math.min(cut.in, Math.max(0, length - 0.5));
       const cout = cut.out > cin + 0.2 ? Math.min(cut.out, length) : length;
+      const seconds = r2(cout - cin);
+      // a dissolve plays the two clips over each other: this one starts that much earlier
+      const before = clips[clips.length - 1];
+      const tr: Transition = before ? cut.tr : "cut";
+      const trSec = tr === "cut" ? 0 : r2(Math.max(0.2, Math.min(cut.trSec, before.seconds / 2, seconds / 2)));
+      if (tr === "dissolve") start -= trSec;
       const lines: Cue[] = [];
       let from = 0;
       for (const sh of seq.shots) {
@@ -56,13 +82,12 @@ export function reelOf(ep: EpisodeData): Reel {
         }
         from += sh.seconds;
       }
-      const seconds = r2(cout - cin);
       for (const c of lines) {
         if (c.hide || c.at >= cout - 0.2 || c.at + c.dur <= cin + 0.2) continue;
         const s = Math.max(start, c.start);
         cues.push({ ...c, start: r2(s), dur: r2(Math.min(c.start + c.dur, start + seconds) - s) });
       }
-      clips.push({ seqId: seq.id, sceneId: sc.id, sceneIndex, code: shotCode(sceneIndex, seq.first), assetId: take.assetId, length, in: r2(cin), out: r2(cout), start: r2(start), seconds, volume: cut.volume, lines });
+      clips.push({ seqId: seq.id, sceneId: sc.id, sceneIndex, code: shotCode(sceneIndex, seq.first), assetId: take.assetId, length, in: r2(cin), out: r2(cout), start: r2(start), seconds, volume: cut.volume, tr, trSec, lines });
       start += seconds;
     }
   });
@@ -72,7 +97,8 @@ export function reelOf(ep: EpisodeData): Reel {
     const next = cues[i + 1];
     if (next && c.start + c.dur > next.start) c.dur = r2(Math.max(0.3, next.start - c.start));
   });
-  return { clips, seconds: r2(start), cues };
+  const tail = clips.length && credits.length ? e.credits.seconds : 0;
+  return { clips, seconds: r2(clips.length ? start + tail : 0), cues, head: clips.length ? head : 0, tail, title: clips.length ? title : null, credits: tail ? credits : [] };
 }
 
 const stamp = (sec: number, sep: string) => {
@@ -85,8 +111,8 @@ export const srtOf = (reel: Reel) => reel.cues.map((c, i) => `${i + 1}\n${stamp(
 
 /** 편집 목록: which file plays when — for rebuilding the cut in an editing program. */
 export function cutListOf(reel: Reel, fileOf: (assetId: string) => string): string {
-  const rows = reel.clips.map((c, i) => [i + 1, c.code, fileOf(c.assetId), stamp(c.in, "."), stamp(c.out, "."), stamp(c.start, "."), stamp(c.start + c.seconds, "."), Math.round(c.volume * 100)].join(","));
-  return ["no,shot,file,source_in,source_out,record_in,record_out,volume_percent", ...rows].join("\n") + "\n";
+  const rows = reel.clips.map((c, i) => [i + 1, c.code, fileOf(c.assetId), stamp(c.in, "."), stamp(c.out, "."), stamp(c.start, "."), stamp(c.start + c.seconds, "."), Math.round(c.volume * 100), c.tr, c.trSec].join(","));
+  return ["no,shot,file,source_in,source_out,record_in,record_out,volume_percent,transition_in,transition_seconds", ...rows].join("\n") + "\n";
 }
 
 /** The clip's file name in a download: its place in the film first, so a folder sorts in order. */
