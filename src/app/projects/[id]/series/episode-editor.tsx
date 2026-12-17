@@ -29,12 +29,13 @@ import {
   type Scene,
   type SeriesData,
 } from "@/lib/series/model";
-import { applyEpisodeJob, nextScriptBatch, nextShotBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
+import { applyEpisodeJob, nextActingBatch, nextScriptBatch, nextShotBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
 import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
 import { ShotsStage } from "./shots-stage";
+import { ActingStage } from "./acting-stage";
 import { AiButton, NO_ASSETS, PlanProvider, StageShell, StatusPill, TextField, useAutoApply, usePlan, type PlanCtx } from "./shared";
 
 type EpEdit = EpStage | "board";
@@ -59,7 +60,7 @@ export function EpisodeEditor(props: {
 }) {
   const doc = useDoc<EpisodeData, EpEdit>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
-  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
+  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
   const { series, number } = props;
@@ -77,12 +78,12 @@ export function EpisodeEditor(props: {
   useAutoApply({ jobs, canEdit: props.canEdit, hold: doc.held, data: doc.data, commit: doc.commit, apply });
 
   // "빈 씬 모두 쓰기 / 나누기": one request does a few minutes of screen time; the next goes out when its answer is in
-  const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots">("");
+  const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots" | "ep_acting">("");
   const sending = useRef(false);
   /** the jobs that were already there when the run started: an older failure does not stop a new run */
   const before = useRef(new Set<string>());
   const setChain = useCallback(
-    (on: "" | "ep_script" | "ep_shots") => {
+    (on: "" | "ep_script" | "ep_shots" | "ep_acting") => {
       if (on) before.current = new Set(jobs.jobs.map((j) => j.id));
       setChainState(on);
     },
@@ -93,7 +94,7 @@ export function EpisodeEditor(props: {
     const mine = jobs.jobs.filter((j) => j.kind === chain);
     if (mine.some((j) => active(j) || (j.status === "done" && j.applied_version === null))) return;
     if (mine[0]?.status === "failed" && !before.current.has(mine[0].id)) return setChainState("");
-    const batch = chain === "ep_script" ? nextScriptBatch(doc.data) : nextShotBatch(doc.data);
+    const batch = chain === "ep_script" ? nextScriptBatch(doc.data) : chain === "ep_shots" ? nextShotBatch(doc.data) : nextActingBatch(doc.data);
     if (!batch.length) return setChainState("");
     sending.current = true;
     void ask(chain, { sceneIds: batch }).then((id) => {
@@ -137,9 +138,9 @@ export function EpisodeEditor(props: {
           <p className="notice notice-info">작품의 기획 단계 중 아직 승인하지 않은 것이 있습니다: {openStages.map((s) => STAGE_LABEL[s]).join(", ")}. 기획이 바뀌면 이 회차에 ‘다시 확인 필요’가 표시됩니다.</p>
         )}
         <nav aria-label="회차 단계">
-          <ol className="flex gap-2">
+          <ol className="flex flex-wrap gap-2">
             {EP_STAGES.map((s, i) => (
-              <li key={s} className="flex-1">
+              <li key={s} className="flex-1 min-w-[150px]">
                 <button
                   onClick={() => go(s)}
                   aria-current={view === s ? "step" : undefined}
@@ -160,8 +161,13 @@ export function EpisodeEditor(props: {
           </StageShell>
         )}
         {view === "shots" && (
-          <StageShell {...shell("shots")} help="대본을 쇼트로 나눕니다. 쇼트는 영상 모델에 보낼 한 컷이고, 먼저 글과 설정(사이즈·앵글·움직임·렌즈·길이·나오는 인물)으로 정합니다. 콘티는 선택입니다.">
+          <StageShell {...shell("shots")} next={{ label: "연기·영상 프롬프트", go: () => go("acting") }} help="대본을 쇼트로 나눕니다. 쇼트는 영상 모델에 보낼 한 컷이고, 먼저 글과 설정(사이즈·앵글·움직임·렌즈·길이·나오는 인물)으로 정합니다. 콘티는 선택입니다.">
             <ShotsStage doc={doc} series={series} chain={chain === "ep_shots"} setChain={(v) => setChain(v ? "ep_shots" : "")} />
+          </StageShell>
+        )}
+        {view === "acting" && (
+          <StageShell {...shell("acting")} help="쇼트를 시퀀스(한 번에 만드는 영상)로 묶고, 쇼트마다 인물의 연기를 설계해 영상 프롬프트를 만듭니다.">
+            <ActingStage doc={doc} series={series} chain={chain === "ep_acting"} setChain={(v) => setChain(v ? "ep_acting" : "")} />
           </StageShell>
         )}
         {view === "script" && (
@@ -268,7 +274,7 @@ function ScenesStage({ doc, target, count, hasSource }: { doc: EpDoc; target: nu
         ))}
       </ol>
       {canEdit && d.scenes.length < 80 && (
-        <button className="btn" onClick={() => set((x) => ({ ...x, scenes: [...x.scenes, { id: newId(), intExt: "INT", place: "", time: "", summary: "", seconds: 0, blocks: [], shots: [], set: [] }] }))}>
+        <button className="btn" onClick={() => set((x) => ({ ...x, scenes: [...x.scenes, { id: newId(), intExt: "INT", place: "", time: "", summary: "", seconds: 0, blocks: [], shots: [], set: [], seqs: {} }] }))}>
           + 씬 더하기
         </button>
       )}

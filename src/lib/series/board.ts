@@ -391,13 +391,15 @@ export function layoutLine(board: Board, cast: CastEntry[], dummies: Dummies, as
   const a = analyze(board.cam, actors, aspect);
   const seen = a.figs.filter((f) => f.visible).sort((x, y) => x.sx - y.sx);
   if (!seen.length) return "";
-  const where = (x: number) => (x < -0.33 ? "screen left" : x > 0.33 ? "screen right" : "centre");
+  // several people close together in a wide frame are all "centre" by position: their order says more
+  const where = (x: number, i: number) =>
+    x < -0.33 ? "screen left" : x > 0.33 ? "screen right" : seen.length > 1 && i === 0 && seen.at(-1)!.sx - x > 0.08 ? "left of centre" : seen.length > 1 && i === seen.length - 1 && x - seen[0].sx > 0.08 ? "right of centre" : "centre";
   const facing = (f: Seen) => {
     const act = actors.find((k) => k.id === f.id)!;
     const toCam = angDiff(act.rot + act.head, f.bearing);
     return toCam < 35 ? "facing the camera" : toCam > 145 ? "back to the camera" : f.dir < 0 ? "facing screen left" : "facing screen right";
   };
   const near = Math.max(...seen.map((f) => f.h));
-  const parts = seen.map((f) => `${f.name} at ${where(f.sx)}${seen.length > 1 && f.h < near * 0.6 ? " in the background" : ""}, ${POSE_EN[f.pose]}, ${facing(f)}`);
+  const parts = seen.map((f, i) => `${f.name} at ${where(f.sx, i)}${seen.length > 1 && f.h < near * 0.6 ? " in the background" : ""}, ${POSE_EN[f.pose]}, ${facing(f)}`);
   return `${parts.join("; ")}.`;
 }

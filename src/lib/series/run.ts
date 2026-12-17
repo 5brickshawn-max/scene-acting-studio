@@ -21,11 +21,13 @@ import {
   type SeriesData,
 } from "./model";
 import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
+import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencesOf, shotLines, speechSeconds } from "./acting";
+import { ANGLE_LABEL, MOVE_LABEL } from "./board";
 
-export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오의 수석 작가이자 스토리 에디터입니다. 팀과 함께 아이디어 → 로그라인 → 세계관·배경 → 시놉시스·회차 구성 → 캐릭터 → 회차별 씬 구성 → 대본 순서로 작품을 개발합니다. 완성된 대본은 스토리보드와 AI 영상 생성으로 넘어가 애니메이션이 됩니다.
+export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오의 수석 작가이자 스토리 에디터입니다. 팀과 함께 아이디어 → 로그라인 → 세계관·배경 → 시놉시스·회차 구성 → 캐릭터 → 회차별 씬 구성 → 대본 → 쇼트 분할 → 연기 설계 순서로 작품을 개발합니다. 완성된 쇼트와 연기는 AI 영상 생성으로 넘어가 애니메이션이 됩니다.
 
 원칙:
-- 모든 답은 한국어로 씁니다(작품의 대사 언어가 따로 정해져 있으면 대사만 그 언어로).
+- 답은 한국어로 씁니다(작품의 대사 언어가 따로 정해져 있으면 대사만 그 언어로, 요청이 영어로 쓰라고 한 칸은 영어로).
 - 팀이 이미 정한 것(채택한 아이디어·로그라인, 세계관, 인물, 회차 구성, 시나리오 원고)을 바꾸지 않고 그 위에 씁니다. 서로 어긋나는 점이 있으면 앞 단계에서 정한 쪽을 따릅니다.
 - 시나리오 원고가 있으면 원고가 기준입니다. 원고에 있는 사건·인물·대사를 그대로 살리고, 원고에 없는 설정을 지어내어 덧붙이지 않습니다.
 - 당신의 결과는 초안입니다. 사람이 고치고 승인합니다. 그러니 무난한 평균이 아니라 구체적이고 고를 만한 안을 냅니다.
@@ -185,6 +187,32 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
       src.trim() ? "원고에 이 회차의 내용이 있으면 원고의 씬 순서와 사건을 그대로 따르세요." : ""
     }${note(input)}`;
   const ids = new Set(input.sceneIds ?? ep.scenes.map((sc) => sc.id));
+  if (kind === "ep_acting") {
+    const asked = ep.scenes.map((sc, i) => ({ sc, i })).filter(({ sc }) => ids.has(sc.id) && sc.shots.length);
+    if (!asked.length) throw new Error("연기를 설계할 쇼트가 없습니다. 먼저 쇼트를 나누세요.");
+    const name = new Map(d.characters.map((c) => [c.id, c.name.trim()]));
+    const text = asked
+      .map(({ sc, i }) => {
+        const seqs = sequencesOf(sc);
+        return `${sceneHeading(sc, i)}\n  씬 카드: ${sc.summary}\n${seqs
+          .map(
+            (q, n) =>
+              `  시퀀스 ${n + 1} (첫 쇼트 ${q.first + 1}, ${Math.round(q.seconds * 10) / 10}초 — 한 번에 생성되는 영상 하나)\n${q.shots
+                .map((sh, k) => {
+                  const no = q.first + k + 1;
+                  const said = shotLines(sc, sh);
+                  const stage = sc.blocks.filter((b) => sh.blockIds.includes(b.id) && b.kind === "action").map((b) => b.text.trim());
+                  return `    쇼트 ${no}: ${sh.size} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]} · ${sh.seconds}초 · 화면에 ${sh.characterIds.map((id) => name.get(id)).filter(Boolean).join(", ") || "인물 없음"}\n      설명: ${sh.description}${stage.length ? `\n      지문: ${stage.join(" ")}` : ""}${said.map((b) => `\n      대사 ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text} [약 ${speechSeconds(b.text)}초]`).join("")}`;
+                })
+                .join("\n")}`,
+          )
+          .join("\n")}`;
+      })
+      .join("\n\n");
+    return `${head}\n\n[연기를 설계할 씬 — 시퀀스와 쇼트]\n${text}\n\n당신은 이제 이 스튜디오의 액팅 디렉터입니다. 위 씬 ${asked
+      .map(({ i }) => `S#${i + 1}`)
+      .join(", ")}의 모든 쇼트에 연기를 설계하세요(답의 scene, first, shot에는 위에 적힌 번호를 그대로). 이 글은 영상 모델에 보낼 프롬프트에 그대로 들어갑니다. 영상은 캐릭터 시트, 장소 그림, 소품 그림과 이 글만으로 만들어집니다(포즈 그림 없음).\n\n${SERIES_ACTING_PRINCIPLES}\n\n${SPEECH_RULE}\n\n쓰는 법:\n- 프롬프트에 들어가는 칸(setting, scene, start, en, state, signs, action, face, hold, delivery)은 영어로, 짧고 구체적으로. 인물 이름과 대사에서 따온 말은 원문 그대로 둡니다. ko와 summary만 한국어입니다.\n- 대본의 지문·대사와 캐릭터의 성격·말투를 따릅니다. 대본에 없는 사건이나 대사를 지어내지 않습니다. 대사는 고치지 않습니다.\n- 카메라(사이즈·앵글·움직임)는 이미 정해져 있으니 다시 쓰지 않습니다. 외형·의상·그림체도 쓰지 않습니다(참고 그림이 보여 줍니다).\n- 금지를 늘어놓지 말고 일어나는 일을 씁니다.${note(input)}`;
+  }
   if (kind === "ep_shots") {
     const asked = ep.scenes.map((sc, i) => ({ sc, i })).filter(({ sc }) => ids.has(sc.id) && sc.blocks.length);
     if (!asked.length) throw new Error("쇼트로 나눌 대본이 없습니다. 먼저 이 씬의 대본을 쓰세요.");

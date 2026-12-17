@@ -17,6 +17,7 @@ import {
   FORMAT_ASPECT,
   MAX_SET_PROPS,
   MAX_SHOTS,
+  ShotActingSchema,
   ShotSchema,
   type Block,
   type EpisodeData,
@@ -26,7 +27,7 @@ import {
 import { BODY_KEYS, FigSchema, POSES, PROP_KEYS, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES, actorsOf, aspectOf, nearestLens, planCam, type Dummies, type Fig } from "./board";
 
 export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets"] as const;
-export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots"] as const;
+export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots", "ep_acting"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
 export const isPlanJob = (k: string): k is PlanJob => (PLAN_JOBS as readonly string[]).includes(k);
@@ -45,6 +46,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
   ep_shots: "쇼트 분할",
+  ep_acting: "연기 설계",
 };
 
 /** What a job's request carries besides its kind. */
@@ -204,6 +206,45 @@ export const PLAN_OUT = {
       }),
     ),
   }),
+  ep_acting: z.object({
+    summary: z.string().describe("팀에게 알릴 것(한국어): 대사가 쇼트 길이를 넘는 곳, 쇼트 설명과 대본이 어긋나는 곳. 없으면 빈 문자열"),
+    scenes: z.array(
+      z.object({
+        scene: z.number().int().describe("씬 번호 (요청에 적힌 번호 그대로)"),
+        sequences: z.array(
+          z.object({
+            first: z.number().int().describe("이 시퀀스의 첫 쇼트 번호 (요청에 적힌 그대로)"),
+            setting: z.string().describe("영어 1~2문장 (240자 이내): 장소, 시간대, 빛, 날씨 — 화면에 보이는 것으로"),
+            scene: z.string().describe("THE SCENE, 영어 2~3문장 (320자 이내): 상황과 이 시퀀스에서 생겨나는 감정. 예: 'She has decided to go after all. This sequence is the birth of her resolve; the emotion lives in the held pauses.'"),
+            start: z.string().describe("첫 프레임의 상태, 영어 한 문장 (200자 이내): 인물마다 자세와 손의 위치, 이미 숨을 쉬는 중"),
+          }),
+        ),
+        shots: z.array(
+          z.object({
+            shot: z.number().int().describe("쇼트 번호 (요청에 적힌 그대로)"),
+            en: z.string().describe("이 쇼트에서 화면에 보이는 것과 일어나는 일, 영어 한 문장 (220자 이내). 쇼트 설명을 옮기되 카메라 용어는 빼고(앱이 붙임), 인물은 이름 그대로"),
+            ko: z.string().describe("이 쇼트의 연기를 팀이 읽을 한국어 요약 2~3문장: 인물마다 감정 상태, 의도, 계기와 반응, 큰 몸 동작, 대사의 어느 말에 무엇을 하는지"),
+            hold: z.string().describe("감정이 가장 높은 쇼트에만(시퀀스에 한두 개): 큰 자세는 그대로 두고 숨·어깨·눈이 이어지는 무빙 홀드, 영어 한 문장 (160자 이내). 나머지는 빈 문자열"),
+            cast: z.array(
+              z.object({
+                name: z.string().describe("캐릭터 이름 (캐릭터 목록 그대로). 화면에 나오는 인물마다 하나"),
+                state: z.string().describe("감정 상태 이름, 영어 대문자 1~3단어 (예: SMUG, STRUCK, COVERED RELIEF)"),
+                signs: z.string().describe("이 상태의 몸의 표시를 짧은 구로 쉼표로 이어서, 영어 (140자 이내). 좌우 차이는 화면 기준. 예: 'screen-left brow heavier and lower, empty eyes, slack shoulders'"),
+                change: z.enum(["", "slow", "snap"]).describe("쇼트 안에서 감정이 바뀌면 그 속도: slow 또는 snap. 바뀌지 않으면 빈 문자열"),
+                action: z
+                  .string()
+                  .describe(
+                    "이 쇼트의 연기를 순서대로, 영어 1~3문장 (쇼트 3초 이하는 240자, 그보다 길면 380자 이내): 첫머리에 시작 자세와 손의 위치, 의도를 짧게('To halt the story, …'), 계기 → 눈 → 고개 → 몸 차례의 반응, 크고 분명한 몸 동작 하나. 손짓에는 그 뜻(as if to halt them), 동작에는 태도(calmly·lazily·eagerly). 대사가 있으면 핵심 동작을 대사 원문의 단어에 묶어 on \"원문 단어\" 처럼(1~3개). 하던 동작은 'all while still …'. 어느 손인지는 화면 기준(screen-left hand). 실제 속도, 수치(mm·도) 없이",
+                  ),
+                face: z.string().describe("MCU·CU·ECU: 'brows: …; lids: …; eyes: …; cheeks: …' 네 부분을 영어 한 줄로 (220자 이내), 좌우는 화면 기준, 언제 바뀌는지(on \"원문 단어\", after the line). MS: 한 구절(80자 이내). EWS·WS·FS: 빈 문자열"),
+                delivery: z.string().describe("이 쇼트에서 이 인물이 대사를 하면: 말투와 소리 크기(whisper·low·normal·raised 중 하나는 꼭), 힘주는 단어가 있으면 stress on \"대사 원문의 그 단어\". 영어 3~12단어. 대사가 없으면 빈 문자열"),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  }),
 } satisfies Record<PlanJob, z.ZodType>;
 export type PlanOut<K extends PlanJob> = z.infer<(typeof PLAN_OUT)[K]>;
 
@@ -337,6 +378,39 @@ function spread(figs: Fig[]): Fig[] {
 
 /** `series`: the episode's series (names to ids, the frame's shape) — needed by ep_shots only. */
 export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT = {}, series?: SeriesData): EpisodeData {
+  if (kind === "ep_acting") {
+    const o = PLAN_OUT.ep_acting.parse(output);
+    const asked = new Set(input.sceneIds ?? d.scenes.map((sc) => sc.id));
+    const byNumber = new Map(o.scenes.map((sc) => [sc.scene, sc]));
+    const norm = (v: string) => v.replace(/\s+/g, "").toLowerCase();
+    const chars = new Map((series?.characters ?? []).filter((c) => c.name.trim()).map((c) => [norm(c.name), c.id]));
+    return editEpStage(d, "acting", (x) => ({
+      ...x,
+      scenes: x.scenes.map((sc, i) => {
+        const got = byNumber.get(i + 1);
+        if (!got || !asked.has(sc.id)) return sc;
+        const acted = new Map(got.shots.map((sh) => [sh.shot, sh]));
+        const seqs = { ...sc.seqs };
+        for (const q of got.sequences) {
+          const first = sc.shots[q.first - 1];
+          if (first) seqs[first.id] = { setting: clip(q.setting, 400), scene: clip(q.scene, 500), start: clip(q.start, 300) };
+        }
+        return {
+          ...sc,
+          seqs,
+          shots: sc.shots.map((sh, k) => {
+            const a = acted.get(k + 1);
+            if (!a) return sh;
+            const cast = a.cast
+              .map((p) => ({ characterId: chars.get(norm(p.name)) ?? "", state: clip(p.state, 60), signs: clip(p.signs, 240), change: p.change, action: clip(p.action, 600), face: clip(p.face, 320), delivery: clip(p.delivery, 160) }))
+              .filter((p, n, all) => p.characterId && all.findIndex((q) => q.characterId === p.characterId) === n)
+              .slice(0, 6);
+            return { ...sh, acting: ShotActingSchema.parse({ en: clip(a.en, 500), ko: clip(a.ko, 800), hold: clip(a.hold, 240), cast }) };
+          }),
+        };
+      }),
+    }));
+  }
   if (kind === "ep_shots") {
     const o = PLAN_OUT.ep_shots.parse(output);
     const asked = new Set(input.sceneIds ?? d.scenes.map((sc) => sc.id));
@@ -391,7 +465,7 @@ export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, 
           });
         });
         const set = got.set.slice(0, MAX_SET_PROPS).map((p) => PropSchema.parse({ id: newId(), type: p.type, label: clip(p.label, 30), x: Math.max(-14, Math.min(14, p.x)), z: Math.max(-14, Math.min(14, p.z)), rot: p.rot, s: 1 }));
-        return { ...sc, shots, set };
+        return { ...sc, shots, set, seqs: {} };
       }),
     }));
   }
@@ -409,6 +483,7 @@ export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, 
         blocks: [],
         shots: [],
         set: [],
+        seqs: {},
       })),
     }));
   }
@@ -459,6 +534,19 @@ export function nextShotBatch(d: EpisodeData): string[] {
     if (out.length && (sec + sc.seconds > 120 || out.length >= 4)) break;
     out.push(sc.id);
     sec += sc.seconds;
+  }
+  return out;
+}
+
+/** Scenes whose acting is designed in one request: about ninety seconds of screen time, at most three scenes. */
+export function nextActingBatch(d: EpisodeData): string[] {
+  const out: string[] = [];
+  let sec = 0;
+  for (const sc of d.scenes.filter((x) => x.shots.length && x.shots.some((sh) => !sh.acting.cast.length && !sh.acting.en.trim()))) {
+    const len = sc.shots.reduce((t, sh) => t + sh.seconds, 0);
+    if (out.length && (sec + len > 90 || out.length >= 3)) break;
+    out.push(sc.id);
+    sec += len;
   }
   return out;
 }
