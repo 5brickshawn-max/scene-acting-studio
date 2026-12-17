@@ -43,6 +43,30 @@ export const MAX_CREDIT_LINES = 14;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * 클립 순서: the film's order of sequences. `order` is the team's (by sequence id); a sequence it does not name
+ * (picked later, or new after a re-split) goes right after the one before it in the shot order.
+ */
+export function clipOrder(natural: string[], order: string[]): string[] {
+  const have = new Set(natural);
+  const out = [...new Set(order.filter((id) => have.has(id)))];
+  if (!out.length) return natural;
+  const placed = new Set(out);
+  natural.forEach((id, i) => {
+    if (placed.has(id)) return;
+    const at = i ? out.indexOf(natural[i - 1]) + 1 : 0;
+    out.splice(at, 0, id);
+    placed.add(id);
+  });
+  return out;
+}
+/** Whether the film plays in the order of the shot list. */
+export const inShotOrder = (reel: Reel, ep: EpisodeData) => {
+  const natural = ep.scenes.flatMap((sc) => sequencesOf(sc).map((q) => q.id));
+  const at = reel.clips.map((c) => natural.indexOf(c.seqId));
+  return at.every((n, i) => !i || n > at[i - 1]);
+};
+
 export function reelOf(ep: EpisodeData, seriesTitle = ""): Reel {
   const clips: ReelClip[] = [];
   const cues: Cue[] = [];
@@ -53,11 +77,17 @@ export function reelOf(ep: EpisodeData, seriesTitle = ""): Reel {
   while (credits.length && !credits[credits.length - 1]) credits.pop();
   const head = title && !title.over ? title.seconds : 0;
   let start = head;
-  ep.scenes.forEach((sc, sceneIndex) => {
-    for (const seq of sequencesOf(sc)) {
+  const natural = ep.scenes.flatMap((sc, sceneIndex) =>
+    sequencesOf(sc).flatMap((seq) => {
       const clip = sc.clips[seq.id];
       const take = clip?.pick ? clip.takes.find((t) => t.assetId === clip.pick) : undefined;
-      if (!take) continue;
+      return take ? [{ sc, sceneIndex, seq, take }] : [];
+    }),
+  );
+  const byId = new Map(natural.map((x) => [x.seq.id, x]));
+  {
+    for (const id of clipOrder(natural.map((x) => x.seq.id), e.order)) {
+      const { sc, sceneIndex, seq, take } = byId.get(id)!;
       const cut = ep.edit.cuts[seq.id] ?? NO_CUT;
       const length = take.seconds || seq.seconds;
       const cin = Math.min(cut.in, Math.max(0, length - 0.5));
@@ -90,7 +120,7 @@ export function reelOf(ep: EpisodeData, seriesTitle = ""): Reel {
       clips.push({ seqId: seq.id, sceneId: sc.id, sceneIndex, code: shotCode(sceneIndex, seq.first), assetId: take.assetId, length, in: r2(cin), out: r2(cout), start: r2(start), seconds, volume: cut.volume, tr, trSec, lines });
       start += seconds;
     }
-  });
+  }
   // a subtitle gives way to the next one
   cues.sort((a, b) => a.start - b.start);
   cues.forEach((c, i) => {

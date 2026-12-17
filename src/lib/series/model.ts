@@ -572,6 +572,8 @@ export const EditSchema = z.object({
   music: z.object({ assetId: s(64), name: s(200), volume: z.number().min(0).max(1).default(0.25), duck: z.boolean().default(true) }).default({ assetId: "", name: "", volume: 0.25, duck: true }),
   /** seconds of fade to black and silence at the end */
   fadeOut: z.number().min(0).max(5).default(1),
+  /** 클립 순서: sequence ids in the film's order (empty = the order of the shot list) */
+  order: z.array(z.string().max(64)).max(600).default([]),
   /** seconds of fade from black at the start */
   fadeIn: z.number().min(0).max(5).default(0),
   /** 제목: on black before the film, or over its first seconds. Empty text = the series title; empty sub = the episode */

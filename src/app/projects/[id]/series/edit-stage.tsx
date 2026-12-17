@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NO_CUT, NO_SUB, TRANSITIONS, TRANSITION_LABEL, fmtSeconds, type Cut, type Transition, type EditData, type EpisodeData, type SeriesData, type Sub } from "@/lib/series/model";
-import { MAX_CREDIT_LINES, clipFileName, cutListOf, reelOf, srtOf, type ReelClip } from "@/lib/series/edit";
+import { MAX_CREDIT_LINES, inShotOrder, clipFileName, cutListOf, reelOf, srtOf, type ReelClip } from "@/lib/series/edit";
 import { uploadAsset } from "@/lib/upload";
 import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
@@ -28,6 +28,15 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
   useMissingAssets(useMemo(() => [...reel.clips.map((c) => c.assetId), ...(e.music.assetId ? [e.music.assetId] : [])], [reel, e.music.assetId]));
   const setEdit = (fn: (x: EditData) => EditData) => doc.edit("edit", (x) => ({ ...x, edit: fn(x.edit) }));
   const setCut = (id: string, patch: Partial<Cut>) => setEdit((x) => ({ ...x, cuts: { ...x.cuts, [id]: { ...(x.cuts[id] ?? NO_CUT), ...patch } } }));
+  /** 클립 순서: the clip goes one place up or down in the film */
+  const move = (n: number, by: -1 | 1) => {
+    const ids = reel.clips.map((c) => c.seqId);
+    const to = n + by;
+    if (to < 0 || to >= ids.length) return;
+    [ids[n], ids[to]] = [ids[to], ids[n]];
+    setEdit((x) => ({ ...x, order: ids }));
+  };
+  const reordered = useMemo(() => !inShotOrder(reel, d), [reel, d]);
   const setSub = (id: string, patch: Partial<Sub>) => setEdit((x) => ({ ...x, subs: { ...x.subs, [id]: { ...(x.subs[id] ?? NO_SUB), ...patch } } }));
 
   // the player: rebuilt when the clips or the music change, updated in place for subtitles and the fade
@@ -303,11 +312,23 @@ export function EditStage({ doc, series, title }: { doc: EpDoc; series: SeriesDa
 
       <div className="card p-4 space-y-3">
         <h3 className="font-bold">클립 <span className="font-normal text-muted">· {reel.clips.length}개 · {fmtSeconds(reel.seconds)}</span></h3>
-        <p className="text-[13px] text-muted">순서는 쇼트 순서 그대로입니다. 앞뒤를 잘라 내 컷의 타이밍을 맞추고, 클립 사이는 바로 넘기거나 겹쳐 넘기거나(그만큼 전체 길이가 줄어듭니다) 어두워졌다 밝아지게 할 수 있습니다. 자막의 시작 시간은 클립 안의 초로 적습니다(자동 값은 쇼트 길이와 대사 길이로 어림한 것이라 실제 말과 어긋날 수 있습니다).</p>
+        <p className="text-[13px] text-muted">순서는 쇼트 순서로 놓이고, ▲▼로 바꿀 수 있습니다(쇼트 목록과 대본은 바뀌지 않습니다). 앞뒤를 잘라 내 컷의 타이밍을 맞추고, 클립 사이는 바로 넘기거나 겹쳐 넘기거나(그만큼 전체 길이가 줄어듭니다) 어두워졌다 밝아지게 할 수 있습니다. 자막의 시작 시간은 클립 안의 초로 적습니다(자동 값은 쇼트 길이와 대사 길이로 어림한 것이라 실제 말과 어긋날 수 있습니다).</p>
+        {reordered && (
+          <p className="notice notice-info flex flex-wrap items-center gap-3">
+            <span className="flex-1 min-w-[200px]">클립 순서가 쇼트 목록의 순서와 다릅니다.</span>
+            {canEdit && <button className="btn btn-sm" disabled={Boolean(busy)} onClick={() => setEdit((x) => ({ ...x, order: [] }))}>쇼트 순서로 되돌리기</button>}
+          </p>
+        )}
         <ol className="space-y-2">
           {reel.clips.map((c, n) => (
             <li key={c.seqId} className={`rounded-lg border p-3 space-y-2 ${n === cur ? "border-accent" : "border-line"}`}>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                {canEdit && reel.clips.length > 1 && (
+                  <span className="flex gap-1">
+                    <button className="btn btn-sm !px-2" disabled={locked || n === 0} aria-label={`${c.code} 앞으로 옮기기`} title="앞으로 옮기기" onClick={() => move(n, -1)}>▲</button>
+                    <button className="btn btn-sm !px-2" disabled={locked || n === reel.clips.length - 1} aria-label={`${c.code} 뒤로 옮기기`} title="뒤로 옮기기" onClick={() => move(n, 1)}>▼</button>
+                  </span>
+                )}
                 <button className="font-bold underline-offset-2 hover:underline" disabled={!loaded || Boolean(busy)} onClick={() => void player.current?.seek(c.start + 0.01).then(() => player.current?.play())} title="이 클립부터 재생">
                   ▶ {n + 1}. {c.code}
                 </button>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_CUT, addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, sceneSeqIds, seriesBasis, type EpisodeData, type SeriesData } from "@/lib/series/model";
 import { applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
-import { clipFileName, cutListOf, reelOf, srtOf } from "@/lib/series/edit";
+import { clipFileName, clipOrder, inShotOrder, cutListOf, reelOf, srtOf } from "@/lib/series/edit";
 import { wrapLines } from "@/app/projects/[id]/series/reel";
 
 function setup(): { series: SeriesData; ep: EpisodeData; a: string; b: string; lines: string[] } {
@@ -154,5 +154,29 @@ describe("편집 5b: transitions, the title and the credits", () => {
     const old = parseEpisode({ ...ep, edit: { cuts: { x: { in: 1, out: 0, volume: 1 } }, subsOn: false } });
     expect(old.edit).toMatchObject({ fadeIn: 0, title: { on: false }, credits: { on: false }, cuts: { x: { tr: "cut", trSec: 0.6 } } });
     expect(reelOf(old)).toMatchObject({ head: 0, tail: 0, title: null, credits: [] });
+  });
+});
+
+describe("편집: 클립 순서 바꾸기", () => {
+  it("the team's order wins; a clip it does not name follows its neighbour of the shot order", () => {
+    expect(clipOrder(["a", "b", "c"], [])).toEqual(["a", "b", "c"]);
+    expect(clipOrder(["a", "b", "c"], ["c", "a", "b"])).toEqual(["c", "a", "b"]);
+    // "b" was picked later; "x" is gone
+    expect(clipOrder(["a", "b", "c"], ["c", "x", "a"])).toEqual(["c", "a", "b"]);
+    expect(clipOrder(["a", "b", "c"], ["c", "b"])).toEqual(["a", "c", "b"]);
+    expect(clipOrder(["a", "b"], ["x"])).toEqual(["a", "b"]);
+  });
+
+  it("the film, its subtitles and the cut list follow the order; the first clip has no transition", () => {
+    const { ep, a, b } = setup();
+    const d = { ...ep, edit: { ...ep.edit, order: [b, a], cuts: { [b]: { ...NO_CUT, tr: "dissolve" as const, trSec: 1 } } } };
+    const r = reelOf(d);
+    expect(r.clips.map((c) => [c.code, c.start, c.seconds, c.tr])).toEqual([["S#01-C03", 0, 12, "cut"], ["S#01-C01", 12, 10, "cut"]]);
+    expect(r.cues.map((c) => c.text)).toEqual(["같이 가자.", "하나야!", "토끼를 봤어!"]);
+    expect(r.cues[1].start).toBe(12 + 4.5);
+    expect(inShotOrder(r, d)).toBe(false);
+    expect(inShotOrder(reelOf(ep), ep)).toBe(true);
+    expect(cutListOf(r, (id) => id).split("\n")[1]).toContain("S#01-C03");
+    expect(parseEpisode(d).edit.order).toEqual([b, a]);
   });
 });
