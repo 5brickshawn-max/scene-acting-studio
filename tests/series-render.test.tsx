@@ -258,7 +258,9 @@ describe("series and episode editors", () => {
     ep = applyEpisodeJob(ep, "ep_script", { scenes: [{ scene: 1, blocks: [{ kind: "action", character: "", paren: "", text: "아빠가 망치질을 한다." }, { kind: "dialogue", character: "하나", paren: "신나서", text: "아빠, 벌레!" }, { kind: "dialogue", character: "할아버지", paren: "", text: "허허." }] }] });
     const script = out("episode-script", renderToStaticMarkup(<EpisodeEditor {...base} initialData={ep} seriesId="s" series={series} number={1} />));
     expect(script).toContain("S#01 EXT. 캠핑장 - 낮");
-    expect(script).toContain("빈 씬 1개 대본 쓰기");
+    expect(script).toContain("빈 씬 1개에 원고 옮기기");
+    expect(script).toContain("첨부한 원고 내려받기 (TXT)");
+    expect(script).toContain("첨부한 원고(20화_캠핑소동.pdf)가 이 회차의 대본입니다.");
     expect(script).toContain("대본 내려받기 (TXT)");
     expect(script).toContain("이 씬 다시 쓰기");
     expect(script).toContain("캐릭터에 없는 이름이 대사를 합니다: 할아버지");
