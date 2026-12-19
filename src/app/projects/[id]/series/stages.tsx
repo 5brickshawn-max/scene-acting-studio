@@ -590,7 +590,23 @@ export function CharactersStage({ doc, go }: P) {
           reason="먼저 로그라인을 채택하세요."
           confirm={filled ? "지금 캐릭터 전체를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
         />
+        <AiButton
+          kind="sx_looks"
+          label={d.characters.some((c) => c.looks.length) ? "이야기에서 의상·변신 더 찾기" : "이야기에서 의상·변신 찾기"}
+          withNote
+          disabled={!filled}
+          reason="먼저 캐릭터를 만드세요."
+        />
       </div>
+      {filled && (
+        <p className="field-help -mt-1">
+          ‘의상·변신 찾기’는 원고·시놉시스·지금까지 쓴 대본을 읽어, 인물이 옷을 갈아입거나 다른 것으로 변신하는 경우를 인물별 목록으로 만듭니다. 이미 있는 모습과 그 시트는 건드리지 않고 새로 찾은 것만 더합니다. 목록이 생기면 모습마다 그림을 올리거나 시트를 그리세요.
+        </p>
+      )}
+      {(() => {
+        const todo = d.characters.flatMap((c) => c.looks.filter((l) => !l.sheetAssetId).map((l) => `${c.name.trim() || "이름 없음"} · ${l.name.trim() || "(이름 없음)"}`));
+        return todo.length ? <p className="notice notice-warn">시트가 아직 없는 모습 {todo.length}개: {todo.slice(0, 12).join(", ")}{todo.length > 12 ? " …" : ""}. 인물 카드의 ‘의상 변형 · 변신 형태’에서 그림을 올리거나 시트를 그리세요.</p> : null;
+      })()}
       <ul className="grid gap-3 xl:grid-cols-2">
         {d.characters.map((c) => (
           <li key={c.id} className="card p-4 space-y-3">

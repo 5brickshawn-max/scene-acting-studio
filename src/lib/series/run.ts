@@ -166,6 +166,17 @@ function looksText(c: SeriesData["characters"][number]) {
   return named.length ? `\n  기본 모습 말고 나오는 모습: ${named.map((l) => `‘${l.name.trim()}’(${l.kind === "form" ? "변신 형태" : "의상 변형"}${l.description.trim() ? `: ${l.description.replace(/\s+/g, " ").trim().slice(0, 120)}` : ""})`).join(", ")}` : "";
 }
 
+/** 의상·변신 뽑기: the story is read for every time a character wears something else or becomes something else. */
+function looksRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[], hasSource: boolean, input: PlanInputT): string {
+  const digest = episodesDigest(eps.filter((e) => e.data.scenes.length));
+  const briefs = eps.filter((e) => !e.data.scenes.length && e.data.brief.trim()).map((e) => `[${e.number}화의 내용]\n${e.data.brief.trim()}`).join("\n\n");
+  if (!hasSource && !digest && !briefs && !d.synopsis.trim()) throw new Error("읽을 이야기가 없습니다. 원고를 올리거나 시놉시스·대본을 쓴 뒤 다시 시도하세요.");
+  if (!d.characters.some((c) => c.name.trim())) throw new Error("캐릭터가 없습니다. 먼저 캐릭터를 만드세요.");
+  return `${seriesContext(d, "all")}${briefs ? `\n\n${briefs}` : ""}${digest ? `\n\n[지금까지 쓴 씬과 대본]\n${digest}` : ""}\n\n${
+    hasSource ? "맨 위의 시나리오 원고와 " : ""
+  }위 내용을 처음부터 끝까지 읽고, 캐릭터가 ‘기본 모습’이 아닌 모습으로 화면에 나오는 경우를 빠짐없이 찾아 목록으로 내세요. 모습마다 캐릭터 시트를 따로 그려 두고, 쇼트마다 어느 모습인지 골라 영상을 만듭니다.\n- 의상 변형(outfit): 같은 인물이 기본 의상과 눈에 띄게 다른 옷을 입는 경우 — 갈아입음, 잠옷, 우비, 수영복, 변장, 흠뻑 젖거나 진흙투성이가 되어 한동안 그대로인 경우. 모자를 잠깐 벗거나 소매를 걷는 정도는 내지 않습니다.\n- 변신 형태(form): 몸 자체가 다른 것으로 바뀌는 경우 — 동물·사물로 변신, 크기가 크게 달라짐, 다른 존재가 됨. 한 인물이 여러 가지로 변하면 변한 것마다 하나씩 냅니다.\n- 이야기에 실제로 나오는 것만 냅니다. 나올 법한 것을 지어내지 않습니다. 같은 모습이 여러 번 나와도 한 번만 냅니다.\n- 캐릭터 목록의 ‘기본 의상’과 같은 것, ‘기본 모습 말고 나오는 모습’에 이미 있는 것은 다시 내지 않습니다.\n- 캐릭터 목록에 있는 인물만(이름 그대로). 해당하는 것이 하나도 없으면 빈 배열을 냅니다.${note(input)}`;
+}
+
 function assetsRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[], input: PlanInputT): string {
   const digest = episodesDigest(eps.filter((e) => e.data.scenes.length));
   return `${seriesContext(d, "all")}${digest ? `\n\n[지금까지 쓴 회차의 씬과 대본]\n${digest}` : ""}${
@@ -321,10 +332,10 @@ export async function runPlanJob(jobId: string) {
       if (read.recovered || kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
       src = await sourceText(read.data);
       if (kind === "sx_scenario" && !src.trim()) throw new Error("시나리오 원고가 없습니다. 원고를 올린 뒤 다시 시도하세요.");
-      if (kind === "sx_assets") {
+      if (kind === "sx_assets" || kind === "sx_looks") {
         const slots = read.data.episodes.slice(0, read.data.episodeCount);
-        const eps = await Promise.all(slots.map(async (e, i) => ({ number: i + 1, data: e.projectId ? readEpisode(await currentData(e.projectId)).data : null })));
-        text = assetsRequest(read.data, eps.filter((e): e is { number: number; data: EpisodeData } => Boolean(e.data)), job.input ?? {});
+        const eps = (await Promise.all(slots.map(async (e, i) => ({ number: i + 1, data: e.projectId ? readEpisode(await currentData(e.projectId)).data : null })))).filter((e): e is { number: number; data: EpisodeData } => Boolean(e.data));
+        text = kind === "sx_looks" ? looksRequest(read.data, eps, Boolean(src.trim()), job.input ?? {}) : assetsRequest(read.data, eps, job.input ?? {});
       } else text = seriesRequest(kind, read.data, src, job.input ?? {});
       const pics = seriesPictures(kind, read.data, job.input ?? {});
       pictures = await imageBlocks(pics.items, pics.side);

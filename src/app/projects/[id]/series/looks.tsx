@@ -11,7 +11,9 @@ import { GenBox, RefImages, Thumb, seriesModel } from "./visual";
 
 export function CharacterLooks({ doc, c }: { doc: Doc<SeriesData, Stage | "settings">; c: Character }) {
   const { canEdit } = usePlan();
-  const [open, setOpen] = useState<string>("");
+  // the first look that still needs its sheet is open: what to do next is in view
+  const [picked, setOpen] = useState<string | null>(null);
+  const open = picked ?? c.looks.find((l) => !l.sheetAssetId)?.id ?? "";
   const [name, setName] = useState("");
   const model = seriesModel(doc.data.style.model);
   const who = c.name.trim() || "이 인물";
@@ -59,7 +61,10 @@ export function CharacterLooks({ doc, c }: { doc: Doc<SeriesData, Stage | "setti
       {look && (
         <div className="rounded-md border border-line bg-white p-3 space-y-3" role="tabpanel">
           <div className="grid gap-3 sm:grid-cols-[minmax(120px,200px)_minmax(0,1fr)]">
-            <TextField label={form ? "형태 이름" : "룩 이름"} value={look.name} onChange={(v) => patch(look.id, { name: v })} />
+            <div>
+              <TextField label={form ? "형태 이름" : "룩 이름"} value={look.name} onChange={(v) => patch(look.id, { name: v })} />
+              {look.where.trim() && <p className="field-help">나오는 곳: {look.where}</p>}
+            </div>
             <TextField
               label={form ? "형태 설명" : "의상·헤어 (기본과 달라지는 점)"}
               rows={2}

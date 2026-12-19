@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { keyframePrompt, sequencePrompt, sequencesOf } from "@/lib/series/acting";
 import { LookSchema, addLookPicture, approveStage, createEpisode, createSeries, seriesAssetIds, seriesBasis, setShotLook, stageStatus, type EpisodeData, type SeriesData } from "@/lib/series/model";
-import { applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
+import { PLAN_OUT, applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
 import { lookPrompt, seriesPlan } from "@/lib/higgsfield/series-plan";
 
 const shot = (p: object) => ({ size: "MS", angle: "eye", move: "static", lens: 35, seconds: 3, description: "", characters: [], assets: [], looks: [], blocks: [], bearing: 0, moved: [], ...p });
@@ -126,6 +126,34 @@ describe("의상 변형·변신 형태", () => {
     expect(look().images).toEqual(["second", "new-sheet"]);
     expect(seriesAssetIds(d)).toEqual(expect.arrayContaining(["new-sheet", "second", "sheet-eagle", "sheet-hana-camp"]));
     expect(addLookPicture(d, molly, "gone", "x")).toBe(d);
+  });
+
+  it("the AI's list of looks from the story is added per character; what the team has stays", () => {
+    const { series, molly, hana } = setup([shot({})]);
+    const answer = {
+      looks: [
+        { character: "몰리", kind: "form", name: "나비", description: "분홍 날개의 작은 나비", where: "S#4" },
+        { character: "몰리", kind: "form", name: "독수리", description: "다른 설명", where: "S#2, 길을 찾을 때" },
+        { character: "하나", kind: "outfit", name: "우 비", description: "덮어쓰지 않음", where: "S#5" },
+        { character: "하나", kind: "outfit", name: "기본", description: "", where: "" },
+        { character: "없는 사람", kind: "outfit", name: "잠옷", description: "", where: "" },
+      ],
+    };
+    expect(PLAN_OUT.sx_looks.safeParse(answer).success).toBe(true);
+    const approved = approveStage(series, "characters");
+    const d = applySeriesJob(approved, "sx_looks", answer);
+    const of = (id: string) => d.characters.find((c) => c.id === id)!.looks;
+    expect(of(molly).map((l) => [l.name, l.kind, l.sheetAssetId])).toEqual([["독수리", "form", "sheet-eagle"], ["우산", "form", ""], ["나비", "form", ""]]);
+    // an existing look keeps its text and sheet; only the empty note is filled
+    expect(of(molly)[0]).toMatchObject({ description: "커다란 분홍 독수리", where: "S#2, 길을 찾을 때" });
+    expect(of(molly)[2]).toMatchObject({ description: "분홍 날개의 작은 나비", where: "S#4" });
+    expect(of(hana).map((l) => l.name)).toEqual(["캠핑", "우비"]);
+    expect(of(hana)[1].description).toBe("노란 우비와 장화");
+    // a new look re-opens the stage; an answer that only fills notes does not
+    expect(stageStatus(d, "characters")).not.toBe("approved");
+    const notes = applySeriesJob(approved, "sx_looks", { looks: [answer.looks[1]] });
+    expect(stageStatus(notes, "characters")).toBe("approved");
+    expect(applySeriesJob(approved, "sx_looks", { looks: [] })).toBe(approved);
   });
 
   it("looks are part of the characters stage; a character without any reads as before looks existed", () => {

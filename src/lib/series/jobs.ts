@@ -5,6 +5,9 @@
 import { z } from "zod";
 import {
   ASSET_KINDS,
+  LOOK_KINDS,
+  LookSchema,
+  MAX_LOOKS,
   AssetItemSchema,
   MAX_ASSET_ITEMS,
   CharacterSchema,
@@ -26,7 +29,7 @@ import {
 } from "./model";
 import { BODY_KEYS, FigSchema, POSES, PROP_KEYS, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES, actorsOf, aspectOf, nearestLens, planCam, type Dummies, type Fig } from "./board";
 
-export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets"] as const;
+export const SERIES_JOBS = ["sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets", "sx_looks"] as const;
 export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots", "ep_acting", "ep_review"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
@@ -43,6 +46,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   sx_world_look: "세계관 참고 그림 읽기",
   sx_char_look: "캐릭터 참고 그림 읽기",
   sx_assets: "애셋 뽑기",
+  sx_looks: "의상·변신 뽑기",
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
   ep_shots: "쇼트 분할",
@@ -151,6 +155,17 @@ export const PLAN_OUT = {
             text: z.string().describe("지문: 화면에 보이는 행동·상황 한두 문장 / 대사: 실제로 말하는 말 (팀이 준 원고에 있으면 원문 그대로)"),
           }),
         ),
+      }),
+    ),
+  }),
+  sx_looks: z.object({
+    looks: z.array(
+      z.object({
+        character: z.string().describe("캐릭터 이름 (캐릭터 목록의 이름 그대로)"),
+        kind: z.enum(LOOK_KINDS).describe("outfit: 같은 인물이 기본 의상이 아닌 다른 옷을 입음(잠옷, 우비, 변장, 수영복) · form: 몸 자체가 다른 것으로 바뀜(동물·사물로 변신, 거대화, 다른 종족)"),
+        name: z.string().describe("짧은 이름 (한국어 1~3낱말): 의상은 옷 이름(‘우비’, ‘캠핑’), 변신은 변한 것의 이름(‘독수리’, ‘우산’). 한 인물 안에서 겹치지 않게"),
+        description: z.string().describe("그림으로 그릴 수 있는 모습(한국어 1~3문장): 의상은 옷의 종류·색·무늬·모자·신발과 달라지는 머리 모양, 변신은 형태·크기·색과 원래 캐릭터에게서 남는 특징(색, 눈, 무늬). 원고에 적힌 것을 먼저 쓰고, 없는 부분은 캐릭터의 외형과 세계관에 맞게 채움"),
+        where: z.string().describe("어디에 나오는지 (한국어 한 줄): 씬 번호나 사건 — 예: ‘S#3~S#5, 비가 오기 시작한 뒤’"),
       }),
     ),
   }),
@@ -351,6 +366,33 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, in
         ...x,
         characters: x.characters.map((c) => (c.id === input.characterId ? { ...c, appearance: clip(o.appearance, 800), costume: clip(o.costume, 600) } : c)),
       }));
+    }
+    case "sx_looks": {
+      const o = PLAN_OUT.sx_looks.parse(output);
+      // what the team already has (sheets, edited descriptions) stays; the answer only adds, or fills what is empty
+      const norm = (v: string) => v.replace(/[\s‘’'"“”]+/g, "").toLowerCase();
+      let added = 0;
+      const characters = d.characters.map((c) => {
+        const looks = [...c.looks];
+        for (const it of o.looks) {
+          if (!c.name.trim() || norm(it.character) !== norm(c.name)) continue;
+          const name = clip(it.name, 60);
+          if (!name || norm(name) === "기본") continue;
+          const at = looks.findIndex((l) => norm(l.name) === norm(name));
+          if (at >= 0) {
+            const old = looks[at];
+            if (!old.description.trim() || !old.where.trim()) looks[at] = { ...old, description: old.description.trim() ? old.description : clip(it.description, 600), where: old.where.trim() ? old.where : clip(it.where, 200) };
+            continue;
+          }
+          if (looks.length >= MAX_LOOKS) break;
+          looks.push(LookSchema.parse({ id: newId(), kind: it.kind, name, description: clip(it.description, 600), where: clip(it.where, 200) }));
+          added += 1;
+        }
+        return looks.length === c.looks.length && looks.every((l, i) => l === c.looks[i]) ? c : { ...c, looks };
+      });
+      if (characters.every((c, i) => c === d.characters[i])) return d;
+      // a new look is a decision of the characters stage; a filled-in note is not
+      return added ? editStage(d, "characters", (x) => ({ ...x, characters })) : { ...d, characters };
     }
     case "sx_assets": {
       const o = PLAN_OUT.sx_assets.parse(output);

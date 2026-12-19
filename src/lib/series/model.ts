@@ -102,6 +102,8 @@ export const LookSchema = z.object({
   name: s(60),
   /** outfit: the clothes and hair that differ from the base · form: what the form looks like */
   description: s(600),
+  /** where in the story it appears (a note for the team; the AI fills it when it lists the looks) */
+  where: s(200),
   refAssetIds: ids(MAX_LOOK_REFS),
   /** the sheet of this look: what the pictures and videos of the shots that show it are drawn from */
   sheetAssetId: s(64),
@@ -296,7 +298,7 @@ function stageContent(d: SeriesData, stage: Stage): unknown {
       // the candidates to pick from are not a decision
       // (nor is the voice: it is tried and changed freely, and no later text is written from it)
       // a character without other looks reads as it did before looks existed, so earlier approvals stand
-      return d.characters.map((c) => ({ ...c, images: [], looks: c.looks.length ? c.looks.map((l) => ({ ...l, images: [] })) : undefined, voiceId: "", voiceType: "", voiceName: "", voiceLine: "", voiceSampleAssetId: "", voiceSampleOf: "" }));
+      return d.characters.map((c) => ({ ...c, images: [], looks: c.looks.length ? c.looks.map((l) => ({ ...l, images: [], where: "" })) : undefined, voiceId: "", voiceType: "", voiceName: "", voiceLine: "", voiceSampleAssetId: "", voiceSampleOf: "" }));
   }
 }
 
