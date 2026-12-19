@@ -75,15 +75,24 @@ describe("series stage screens", () => {
     const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} />);
     expect(cast).toContain("캐릭터·의상·변신 다시 만들기");
     expect(cast).toContain("이야기에서 의상·변신 찾기");
-    expect(cast).toContain("캐릭터 목록 (1)");
-    expect(cast).toContain("의상·변신(선택)");
-    expect(cast).toContain("한 줄 소개 (나이·직업)");
-    // one tab at a time
-    expect(cast).not.toContain("기본 의상");
+    // the list: a card per character — without a picture, the written design
+    expect(cast).toContain('aria-label="하나 열기"');
+    expect(cast).toContain("그림 없음");
+    expect(cast).toContain("단발머리");
+    expect(cast).toContain("의상: 노란 우비");
+    expect(cast).not.toContain("← 캐릭터 목록");
+    // a card opens the character in tabs, one tab at a time
+    const opened = render(d, (doc) => <CharactersStage doc={doc} go={go} tab="profile" />);
+    expect(opened).toContain("← 캐릭터 목록");
+    expect(opened).toContain("의상·변신(선택)");
+    expect(opened).toContain("한 줄 소개 (나이·직업)");
+    expect(opened).not.toContain("기본 의상");
+    const listed = render(applySeriesJob(d, "sx_looks", { looks: [{ character: "하나", kind: "form", name: "나비", description: "", where: "" }] }), (doc) => <CharactersStage doc={doc} go={go} />);
+    expect(listed).toContain("변신 1");
+    expect(listed).toContain("시트 없는 모습 1");
     const looks = applySeriesJob(d, "sx_looks", { looks: [{ character: "하나", kind: "outfit", name: "캠핑", description: "노란 야구모자", where: "S#2" }, { character: "하나", kind: "form", name: "나비", description: "", where: "" }] });
     const tabbed = render(looks, (doc) => <CharactersStage doc={doc} go={go} tab="looks" />);
     expect(tabbed).toContain("시트가 아직 없는 모습 2개: 하나 · 캠핑, 하나 · 나비");
-    expect(tabbed).toContain("의상 1 · 변신 1");
     expect(tabbed).toContain("의상·변신(선택) 2");
     expect(tabbed).toContain("나오는 곳: S#2");
     expect(tabbed).toContain("시트 그리기");

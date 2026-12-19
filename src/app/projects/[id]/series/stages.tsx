@@ -590,19 +590,25 @@ const CAST_TAB_LABEL: Record<CastTab, string> = { profile: "프로필", design: 
 
 /** 캐릭터: the list of characters, and the picked one in tabs — 프로필 · 외형 · 의상·변신 · 보이스. */
 export function CharactersStage({ doc, go, tab: firstTab }: P & { tab?: CastTab }) {
-  const { canEdit } = usePlan();
+  const { canEdit, assets } = usePlan();
   const d = doc.data;
   const set = (fn: (x: SeriesData) => SeriesData) => doc.edit("characters", fn);
   const patch = (id: string, p: Partial<Character>) => set((x) => ({ ...x, characters: x.characters.map((c) => (c.id === id ? { ...c, ...p } : c)) }));
   const filled = d.characters.length > 0;
-  const [picked, setPicked] = useState("");
+  // the list of cards first; a card opens that character's tabs
+  const [picked, setPicked] = useState(firstTab ? d.characters[0]?.id ?? "" : "");
   const [tab, setTab] = useState<CastTab>(firstTab ?? "profile");
-  const c = d.characters.find((x) => x.id === picked) ?? d.characters[0] ?? null;
+  const c = d.characters.find((x) => x.id === picked) ?? null;
+  const open = (id: string, t: CastTab = "profile") => {
+    setPicked(id);
+    setTab(t);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   const todo = d.characters.flatMap((x) => x.looks.filter((l) => !l.sheetAssetId).map((l) => `${x.name.trim() || "이름 없음"} · ${l.name.trim() || "(이름 없음)"}`));
   const done = (x: Character, t: CastTab) =>
     t === "profile" ? Boolean(x.name.trim() && x.intro.trim()) : t === "design" ? Boolean(x.imageAssetId || x.sheetAssetId) : t === "looks" ? x.looks.length > 0 && x.looks.every((l) => l.sheetAssetId) : Boolean(x.voiceId);
   return (
-    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. 인물을 고르면 프로필 · 외형 · 의상·변신 · 보이스 탭이 열립니다.">
+    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. 인물 카드를 누르면 프로필 · 외형 · 의상·변신 · 보이스 탭이 열립니다.">
       <div className="flex flex-wrap items-start gap-3">
         <AiButton
           kind="sx_characters"
@@ -626,51 +632,70 @@ export function CharactersStage({ doc, go, tab: firstTab }: P & { tab?: CastTab 
       {todo.length > 0 && (
         <p className="notice notice-warn">
           시트가 아직 없는 모습 {todo.length}개: {todo.slice(0, 12).join(", ")}
-          {todo.length > 12 ? " …" : ""}. 인물의 ‘의상·변신’ 탭에서 그림을 올리거나 시트를 그리세요.
+          {todo.length > 12 ? " …" : ""}. 인물 카드를 열어 ‘의상·변신’ 탭에서 그림을 올리거나 시트를 그리세요.
         </p>
       )}
-      <div className="grid gap-4 lg:grid-cols-[230px_minmax(0,1fr)] items-start">
-        <div className="space-y-2">
-          <div className="eyebrow">캐릭터 목록 ({d.characters.length})</div>
-          <ul className="space-y-1" aria-label="캐릭터 목록">
+      {!c && (
+        <>
+          <ul className="grid gap-4 grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="캐릭터 목록">
             {d.characters.map((x) => {
               const outfits = x.looks.filter((l) => l.kind === "outfit").length;
               const forms = x.looks.length - outfits;
+              const pic = assets.get(x.imageAssetId || x.sheetAssetId);
+              const name = x.name.trim() || "(이름 없음)";
               return (
                 <li key={x.id}>
-                  <button type="button" aria-current={c?.id === x.id ? "true" : undefined} onClick={() => setPicked(x.id)} className={`w-full text-left rounded-lg border px-3 py-2 ${c?.id === x.id ? "border-accent bg-[#fff1e8]" : "border-line bg-white"}`}>
-                    <span className="flex items-center gap-2">
-                      <span className="font-semibold flex-1 truncate">{x.name.trim() || "(이름 없음)"}</span>
-                      <span className="text-[12px] text-muted">{ROLE_LABEL[x.role]}</span>
+                  <button type="button" onClick={() => open(x.id)} className="card w-full text-left p-3 space-y-2 hover:border-accent" aria-label={`${name} 열기`}>
+                    <span className="block aspect-square rounded-lg overflow-hidden bg-[#f1f2ee] border border-line">
+                      {pic ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={pic.previewUrl || pic.url} alt={`${name}의 그림`} className="size-full object-cover object-top" />
+                      ) : (
+                        // no picture yet: the written design stands in for it
+                        <span className="flex size-full flex-col justify-center gap-1 p-3 text-[13px] text-muted">
+                          <span className="font-semibold text-ink">{x.imageAssetId || x.sheetAssetId ? "그림 불러오는 중…" : "그림 없음"}</span>
+                          <span className="line-clamp-4">{x.appearance.trim() || "외형이 아직 적히지 않았습니다."}</span>
+                          {x.costume.trim() && <span className="line-clamp-2">의상: {x.costume}</span>}
+                        </span>
+                      )}
                     </span>
-                    <span className="block text-[12px] text-muted truncate">
-                      {x.imageAssetId || x.sheetAssetId ? "그림 ✓" : "그림 없음"}
-                      {outfits ? ` · 의상 ${outfits}` : ""}
-                      {forms ? ` · 변신 ${forms}` : ""}
-                      {x.voiceId ? " · 목소리 ✓" : ""}
+                    <span className="flex items-center gap-2">
+                      <span className="font-bold flex-1 truncate">{name}</span>
+                      <span className={`pill !py-0 text-[12px] ${x.role === "lead" ? "pill-accent" : ""}`}>{ROLE_LABEL[x.role]}</span>
+                    </span>
+                    <span className="block text-[13px] text-muted truncate">{x.intro.trim() || "\u00a0"}</span>
+                    <span className="flex flex-wrap gap-1 text-[12px]">
+                      {x.sheetAssetId ? <span className="pill pill-ok !py-0">시트 완료</span> : x.imageAssetId ? <span className="pill !py-0">기준 그림</span> : null}
+                      {x.voiceId && <span className="pill pill-ok !py-0">🎙 {x.voiceName || "목소리"}</span>}
+                      {outfits > 0 && <span className="pill !py-0">의상 변형 {outfits}</span>}
+                      {forms > 0 && <span className="pill !py-0">변신 {forms}</span>}
+                      {x.looks.some((l) => !l.sheetAssetId) && <span className="pill pill-warn !py-0">시트 없는 모습 {x.looks.filter((l) => !l.sheetAssetId).length}</span>}
                     </span>
                   </button>
                 </li>
               );
             })}
           </ul>
+          {!filled && <p className="card p-8 text-center text-muted">아직 캐릭터가 없습니다. 위에서 만들거나 ‘+ 인물 더하기’를 누르세요.</p>}
           {canEdit && d.characters.length < 40 && (
             <button
-              className="btn btn-sm w-full"
+              className="btn"
               onClick={() => {
                 const made = CharacterSchema.parse({ id: newId() });
                 set((x) => ({ ...x, characters: [...x.characters, made] }));
-                setPicked(made.id);
-                setTab("profile");
+                open(made.id);
               }}
             >
               + 인물 더하기
             </button>
           )}
-        </div>
-        {c ? (
+        </>
+      )}
+      <div>
+        {c && (
           <div className="card p-4 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="btn btn-sm" onClick={() => setPicked("")}>← 캐릭터 목록</button>
               <h3 className="text-lg font-bold flex-1 min-w-[120px] truncate">
                 {c.name.trim() || "(이름 없음)"} <span className="text-sm font-normal text-muted">{c.intro}</span>
               </h3>
@@ -678,7 +703,9 @@ export function CharactersStage({ doc, go, tab: firstTab }: P & { tab?: CastTab 
                 <button
                   className="btn btn-sm btn-danger"
                   onClick={() => {
-                    if (window.confirm(`${c.name || "이 인물"}을(를) 지울까요?`)) set((x) => ({ ...x, characters: x.characters.filter((k) => k.id !== c.id) }));
+                    if (!window.confirm(`${c.name || "이 인물"}을(를) 지울까요?`)) return;
+                    set((x) => ({ ...x, characters: x.characters.filter((k) => k.id !== c.id) }));
+                    setPicked("");
                   }}
                 >
                   지우기
@@ -739,8 +766,6 @@ export function CharactersStage({ doc, go, tab: firstTab }: P & { tab?: CastTab 
               </div>
             )}
           </div>
-        ) : (
-          <p className="card p-8 text-center text-muted">아직 캐릭터가 없습니다. 위에서 만들거나 ‘+ 인물 더하기’를 누르세요.</p>
         )}
       </div>
     </StageShell>
