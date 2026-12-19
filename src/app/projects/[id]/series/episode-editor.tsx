@@ -102,6 +102,8 @@ export function EpisodeEditor(props: {
   // "빈 씬 모두 쓰기 / 나누기": one request does a few minutes of screen time; the next goes out when its answer is in
   const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots" | "ep_acting">("");
   const sending = useRef(false);
+  /** 대본: write anew (true), or move the given script in as it is */
+  const scriptFresh = useRef(false);
   /** the jobs that were already there when the run started: an older failure does not stop a new run */
   const before = useRef(new Set<string>());
   const setChain = useCallback(
@@ -119,7 +121,7 @@ export function EpisodeEditor(props: {
     const batch = chain === "ep_script" ? nextScriptBatch(doc.data) : chain === "ep_shots" ? nextShotBatch(doc.data) : nextActingBatch(doc.data);
     if (!batch.length) return setChainState("");
     sending.current = true;
-    void ask(chain, { sceneIds: batch }).then((id) => {
+    void ask(chain, { sceneIds: batch, ...(chain === "ep_script" && scriptFresh.current ? { fresh: true } : {}) }).then((id) => {
       sending.current = false;
       if (!id) setChainState("");
     });
@@ -196,7 +198,7 @@ export function EpisodeEditor(props: {
         )}
         {view === "script" && (
           <StageShell {...shell("script")} next={{ label: "쇼트 분할", go: () => go("shots") }} help="씬마다 지문과 대사를 씁니다. 지문 한 블록이 대략 한 컷이 됩니다. 예상 길이는 대사 1초에 다섯 글자쯤으로 어림한 값입니다.">
-            <ScriptStage doc={doc} cast={cast} chain={chain === "ep_script"} setChain={(v) => setChain(v ? "ep_script" : "")} title={`${series.title} ${number || d.number}화`.trim()} source={series.source} />
+            <ScriptStage doc={doc} cast={cast} chain={chain === "ep_script"} setChain={(v, fresh) => { scriptFresh.current = Boolean(fresh); setChain(v ? "ep_script" : ""); }} title={`${series.title} ${number || d.number}화`.trim()} source={series.source} />
           </StageShell>
         )}
         </div>
@@ -334,7 +336,7 @@ function saveText(name: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
-function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc; cast: string[]; chain: boolean; setChain: (v: boolean) => void; title: string; source: { projectId: string; fileName: string } }) {
+function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc; cast: string[]; chain: boolean; setChain: (v: boolean, fresh?: boolean) => void; title: string; source: { projectId: string; fileName: string } }) {
   const { canEdit, jobs } = usePlan();
   const d = doc.data;
   const set = (fn: (x: EpisodeData) => EpisodeData) => doc.edit("script", fn);
@@ -343,18 +345,13 @@ function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc
   const writing = jobs.jobs.some((j) => j.kind === "ep_script" && active(j));
   const lastFailed = jobs.jobs.find((j) => j.kind === "ep_script");
   const listId = "cast-names";
-  const given = Boolean(source.projectId);
+  // a script the team gave: the attached manuscript, or an episode brief long enough to be one
+  const attached = Boolean(source.projectId);
+  const given = attached || d.brief.trim().length > 400;
   const none = empty === d.scenes.length;
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  // 원고를 첨부했으면: the script is the manuscript — it is moved into the scenes without being asked for, once
-  const asked = jobs.jobs.some((j) => j.kind === "ep_script");
-  const started = useRef(false);
-  useEffect(() => {
-    if (!given || !canEdit || !d.scenes.length || !none || chain || writing || asked || started.current) return;
-    started.current = true;
-    setChain(true);
-  }, [given, canEdit, d.scenes.length, none, chain, writing, asked, setChain]);
+  const [mode, setMode] = useState<"move" | "write">("move");
 
   if (!d.scenes.length) return <p className="card p-8 text-center text-muted">먼저 ‘씬 구성’에서 씬을 나누세요.</p>;
   return (
@@ -365,14 +362,33 @@ function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc
         ))}
       </datalist>
       <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-dark" disabled={!canEdit || !empty || chain || writing} onClick={() => setChain(true)}>
-          {chain || writing ? (given ? "원고를 씬마다 옮기는 중…" : "AI가 대본을 쓰는 중…") : empty ? (given ? `빈 씬 ${empty}개에 원고 옮기기` : `빈 씬 ${empty}개 대본 쓰기`) : "모든 씬에 대본이 있습니다"}
+        <button
+          className="btn btn-dark"
+          disabled={!canEdit || !empty || chain || writing || !given}
+          title={given ? undefined : "옮길 원고가 없습니다. 기획에서 원고를 첨부하거나 ‘이 회차의 내용’에 대본을 붙여 넣으세요."}
+          onClick={() => {
+            setMode("move");
+            setChain(true, false);
+          }}
+        >
+          {(chain || writing) && mode === "move" ? "원고를 씬마다 옮기는 중…" : empty ? `대본 옮기기 · 빈 씬 ${empty}개` : "대본 옮기기"}
         </button>
-        {chain && <button className="btn btn-sm" onClick={() => setChain(false)}>이번 묶음까지만 {given ? "옮기고" : "쓰고"} 멈추기</button>}
+        <button
+          className={`btn ${given ? "" : "btn-dark"}`}
+          disabled={!canEdit || !empty || chain || writing}
+          onClick={() => {
+            setMode("write");
+            setChain(true, true);
+          }}
+        >
+          {(chain || writing) && mode === "write" ? "AI가 대본을 쓰는 중…" : empty ? `대본 쓰기 · 빈 씬 ${empty}개` : "대본 쓰기"}
+        </button>
+        {!empty && <span className="pill pill-ok">모든 씬에 대본이 있습니다</span>}
+        {chain && <button className="btn btn-sm" onClick={() => setChain(false)}>이번 묶음까지만 하고 멈추기</button>}
         <button className="btn" disabled={none} title={none ? "아직 씬에 들어간 대본이 없습니다." : undefined} onClick={() => saveText(title, scriptText(title, d))}>
           대본 내려받기 (TXT)
         </button>
-        {given && (
+        {attached && (
           <button
             className="btn"
             disabled={fetching}
@@ -392,13 +408,9 @@ function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc
           예상 길이 {fmtSeconds(episodeScriptSeconds(d))} · 씬 길이 합 {fmtSeconds(episodePlannedSeconds(d))}
         </span>
         {fetchError && <span className="notice notice-error basis-full" role="alert">{fetchError}</span>}
-        {given ? (
-          <span className="text-sm text-muted basis-full">
-            첨부한 원고({source.fileName || "원고"})가 이 회차의 대본입니다. 새로 쓰지 않고, 원고의 지문과 대사를 씬마다 그대로 옮깁니다{none ? " — 자동으로 시작합니다" : ""}. 옮긴 뒤 ‘대본 내려받기’로 씬별 대본을, ‘첨부한 원고 내려받기’로 올린 원문을 받습니다.
-          </span>
-        ) : (
-          none && <span className="text-sm text-muted basis-full">아직 쓴 대본이 없어 내려받을 것이 없습니다. ‘빈 씬 {empty}개 대본 쓰기’로 대본을 쓰면 내려받기가 켜집니다.</span>
-        )}
+        <span className="text-sm text-muted basis-full">
+          <b>대본 옮기기</b>: {given ? `${attached ? `첨부한 원고(${source.fileName || "원고"})` : "‘이 회차의 내용’에 적은 대본"}의 지문과 대사를 고치지 않고 씬마다 그대로 옮깁니다.` : "첨부한 원고가 있을 때 쓸 수 있습니다."} <b>대본 쓰기</b>: AI가 씬 카드에 맞춰 새로 씁니다{given ? "(원고는 참고만 합니다)" : ""}. 씬마다 따로 고를 수도 있습니다.
+        </span>
       </div>
       {(chain || writing) && (
         <p className="notice notice-info" aria-live="polite">
@@ -417,13 +429,25 @@ function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc
                 <span className={`pill ${off ? "pill-warn" : ""}`}>
                   예상 {fmtSeconds(sec)} / 계획 {fmtSeconds(sc.seconds)}
                 </span>
+                {given && (
+                  <AiButton
+                    kind="ep_script"
+                    small
+                    label={sc.blocks.length ? "이 씬 다시 옮기기" : "이 씬 옮기기"}
+                    input={{ sceneIds: [sc.id] }}
+                    match={(j) => ((j.input as { sceneIds?: string[] } | null)?.sceneIds ?? []).includes(sc.id) && Boolean((j.input as { fresh?: boolean } | null)?.fresh) === false}
+                    disabled={chain}
+                    confirm={sc.blocks.length ? "이 씬의 대본을 원고에서 다시 옮긴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
+                  />
+                )}
                 <AiButton
                   kind="ep_script"
                   small
                   label={sc.blocks.length ? "이 씬 다시 쓰기" : "이 씬 쓰기"}
-                  input={{ sceneIds: [sc.id] }}
+                  input={{ sceneIds: [sc.id], fresh: true }}
+                  match={(j) => ((j.input as { sceneIds?: string[] } | null)?.sceneIds ?? []).includes(sc.id) && Boolean((j.input as { fresh?: boolean } | null)?.fresh) === true}
                   disabled={chain}
-                  confirm={sc.blocks.length ? "이 씬의 대본을 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
+                  confirm={sc.blocks.length ? "이 씬의 대본을 AI가 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
                 />
               </div>
               <p className="text-sm text-muted">{sc.summary}</p>

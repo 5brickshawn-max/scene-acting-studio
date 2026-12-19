@@ -27,3 +27,11 @@ describe("원고 그대로: the script the team gave is not rewritten", () => {
     expect(changedLines("", out([["아빠", "하나야!"], ["하나", "응."]]))).toEqual([]);
   });
 });
+
+import { PlanInput } from "@/lib/series/jobs";
+describe("대본 쓰기 / 대본 옮기기", () => {
+  it("a request can ask for a new script instead of the given one", () => {
+    expect(PlanInput.parse({ sceneIds: ["a"], fresh: true }).fresh).toBe(true);
+    expect(PlanInput.parse({ sceneIds: ["a"] }).fresh).toBeUndefined();
+  });
+});

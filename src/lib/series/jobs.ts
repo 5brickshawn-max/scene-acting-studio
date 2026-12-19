@@ -63,6 +63,8 @@ export const PlanInput = z.object({
   count: z.number().int().min(1).max(6).optional(),
   /** ep_script, ep_shots: the scenes to write (ids), in order */
   sceneIds: z.array(z.string().max(64)).max(40).optional(),
+  /** ep_script: write the scenes anew even when the team gave a script (otherwise a given script is moved in as it is) */
+  fresh: z.boolean().optional(),
   /** sx_char_look: whose reference pictures to read */
   characterId: z.string().max(64).optional(),
   /** ep_review: the sequence and its take, and the stills taken from the clip (shot = number in the scene, at = seconds in the clip) */
