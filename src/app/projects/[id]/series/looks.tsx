@@ -46,19 +46,29 @@ export function CharacterLooks({ doc, c }: { doc: Doc<SeriesData, Stage | "setti
         )}
       </div>
       <p className="field-help">
-        필요할 때만 씁니다. 위의 기준 그림·캐릭터 시트가 <b>기본 모습</b>입니다. 같은 회차 안에서 옷이 크게 달라지면 의상 변형을, 다른 동물·사물로 변하면 변신 형태를 더하세요. 모습마다 시트를 올리거나 그릴 수 있고, ‘쇼트 분할’에서 쇼트마다 어느 모습인지 고르면 그 시트가 연기 설계·키프레임·영상에 쓰입니다.
+        필요할 때만 씁니다. ‘외형’ 탭의 기준 그림·캐릭터 시트가 <b>기본 모습</b>입니다. 같은 회차 안에서 옷이 크게 달라지면 의상 변형을, 다른 동물·사물로 변하면 변신 형태를 더하세요. 모습마다 시트를 올리거나 그릴 수 있고, ‘쇼트 분할’에서 쇼트마다 어느 모습인지 고르면 그 시트가 연기 설계·키프레임·영상에 쓰입니다.
       </p>
-      {c.looks.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={`${who}의 모습 목록`}>
-          <span className="pill" title="위의 기준 그림과 캐릭터 시트">★ 기본</span>
+      <div className="grid gap-3 md:grid-cols-[210px_minmax(0,1fr)] items-start">
+        <ul className="space-y-1" role="tablist" aria-label={`${who}의 모습 목록`}>
+          <li className="flex items-center gap-2 rounded-lg px-3 py-2 text-[14px]" title="‘외형’ 탭의 기준 그림과 캐릭터 시트">
+            <span className="flex-1 font-semibold">기본</span>
+            <span aria-hidden>★</span>
+            {hasBase && <span className="text-ok" aria-label="그림 있음">✓</span>}
+          </li>
           {c.looks.map((l) => (
-            <button key={l.id} type="button" role="tab" aria-selected={open === l.id} className={`pill ${open === l.id ? "pill-accent" : ""}`} onClick={() => setOpen(open === l.id ? "" : l.id)}>
-              {l.name.trim() || "(이름 없음)"} <span className="opacity-70">· {LOOK_KIND_LABEL[l.kind]}</span> {l.sheetAssetId ? "✓" : ""}
-            </button>
+            <li key={l.id}>
+              <button type="button" role="tab" aria-selected={open === l.id} className={`w-full text-left rounded-lg border px-3 py-2 flex items-center gap-2 text-[14px] ${open === l.id ? "border-accent bg-[#fff1e8]" : "border-transparent hover:border-line"}`} onClick={() => setOpen(l.id)}>
+                <span className="font-semibold truncate">{l.name.trim() || "(이름 없음)"}</span>
+                <span className="pill !py-0 text-[12px]">{LOOK_KIND_LABEL[l.kind]}</span>
+                <span className="flex-1" />
+                {l.sheetAssetId ? <span className="text-ok" aria-label="시트 있음">✓</span> : <span className="text-[12px] text-muted">시트 없음</span>}
+              </button>
+            </li>
           ))}
-        </div>
-      )}
-      {look && (
+        </ul>
+        <div className="min-w-0">
+          {!look && <p className="field-help">{c.looks.length ? "왼쪽에서 모습을 고르세요." : "아직 다른 모습이 없습니다. 이야기에서 찾거나(단계 위의 ‘의상·변신 찾기’), 위에서 이름을 적고 더하세요."}</p>}
+          {look && (
         <div className="rounded-md border border-line bg-white p-3 space-y-3" role="tabpanel">
           <div className="grid gap-3 sm:grid-cols-[minmax(120px,200px)_minmax(0,1fr)]">
             <div>
@@ -142,6 +152,8 @@ export function CharacterLooks({ doc, c }: { doc: Doc<SeriesData, Stage | "setti
           )}
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

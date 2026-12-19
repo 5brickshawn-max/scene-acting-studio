@@ -104,7 +104,7 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
         d.ideas.length ? `\n\n[이미 나온 아이디어 — 이것들과 겹치지 않게]\n${list(d.ideas.map((i) => `${i.title}: ${i.pitch}`))}` : ""
       }\n\n위 조건으로 시리즈 애니메이션 아이디어 ${n}개를 만드세요. 서로 방향이 뚜렷하게 달라야 합니다(주인공의 종류, 갈등의 종류, 톤). ${d.episodeCount === 1 ? `아이디어마다 이 길이(${fmtSeconds(d.episodeSeconds)}) 한 편 안에서 시작하고 끝나는 이야기여야 합니다.` : `아이디어마다 이 형식과 분량(${d.episodeCount}화)으로 계속 이어 갈 수 있는 엔진 — 회차마다 새 사건을 낳는 장치 — 이 있어야 합니다.`}${note(input)}`;
     case "sx_scenario":
-      return `${seriesContext(d, "idea")}\n\n위 시나리오 원고를 읽고 기획 문서를 채우세요: 아이디어 카드(제목·피치·훅·타깃·태그), 로그라인(문장과 주인공·목표·장애물·대가), 세계관·배경, 시놉시스, 원고에 나오는 인물 전부, 장르와 시청층. 원고에 적힌 것을 옮기는 일입니다 — 원고에 없는 것은 지어내지 말고, 인물의 외형처럼 원고가 말하지 않는 칸은 원고에서 알 수 있는 만큼만 쓰세요.${note(input)}`;
+      return `${seriesContext(d, "idea")}\n\n위 시나리오 원고를 읽고 기획 문서를 채우세요: 아이디어 카드(제목·피치·훅·타깃·태그), 로그라인(문장과 주인공·목표·장애물·대가), 세계관·배경, 시놉시스, 원고에 나오는 인물 전부, 장르와 시청층. 원고에 적힌 것을 옮기는 일입니다 — 원고에 없는 것은 지어내지 말고, 인물의 외형처럼 원고가 말하지 않는 칸은 원고에서 알 수 있는 만큼만 쓰세요.\n\n${LOOKS_WITH_CAST}${note(input)}`;
     case "sx_loglines":
       return `${seriesContext(d, "idea")}${
         d.loglines.length ? `\n\n[이미 나온 로그라인 — 이것들과 다르게]\n${list(d.loglines.map((l) => l.text))}` : ""
@@ -118,7 +118,7 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
     case "sx_characters":
       return `${seriesContext(d, "plan")}${
         d.characters.some((c) => c.name.trim()) ? `\n\n[지금 있는 캐릭터 — 다시 만드는 것이니 살릴 점은 살리고 고치세요]\n${list(d.characters.map((c) => `${c.name} (${ROLE_LABEL[c.role]}): ${c.intro}`))}` : ""
-      }\n\n이 작품의 캐릭터를 만드세요: 주인공과 조연, 회차 구성에 필요한 단역까지. 외형과 의상은 그림의 기준이 되니 체형·얼굴·머리·색·옷을 그릴 수 있게 구체적으로 쓰고, 인물끼리 실루엣과 색이 한눈에 구별되게 하세요. 말투는 대본에서 바로 쓸 수 있게 예를 들어 쓰세요.${note(input)}`;
+      }\n\n이 작품의 캐릭터를 만드세요: 주인공과 조연, 회차 구성에 필요한 단역까지. 외형과 의상은 그림의 기준이 되니 체형·얼굴·머리·색·옷을 그릴 수 있게 구체적으로 쓰고, 인물끼리 실루엣과 색이 한눈에 구별되게 하세요. 말투는 대본에서 바로 쓸 수 있게 예를 들어 쓰세요.${src.trim() ? " 맨 위의 시나리오 원고에 나오는 인물은 빠짐없이, 원고에 적힌 대로 냅니다." : ""}\n\n${LOOKS_WITH_CAST}${note(input)}`;
     case "sx_style":
       return `${seriesContext(d, "plan")}${d.style.description.trim() ? `\n\n[지금의 화풍 설명 — 다시 쓰는 것이니 살릴 점은 살리세요]\n${d.style.description}` : ""}\n\n이 작품의 화풍을 정하세요. 작품 전체의 모든 그림과 영상이 이 화풍 하나로 그려집니다. ${
         d.style.refAssetIds.length
@@ -166,6 +166,11 @@ function looksText(c: SeriesData["characters"][number]) {
   return named.length ? `\n  기본 모습 말고 나오는 모습: ${named.map((l) => `‘${l.name.trim()}’(${l.kind === "form" ? "변신 형태" : "의상 변형"}${l.description.trim() ? `: ${l.description.replace(/\s+/g, " ").trim().slice(0, 120)}` : ""})`).join(", ")}` : "";
 }
 
+/** What counts as another look of a character (shared by every request that lists looks). */
+const LOOK_RULES =
+  "- 의상 변형(outfit): 같은 인물이 기본 의상과 눈에 띄게 다른 옷을 입는 경우 — 갈아입음, 잠옷, 우비, 수영복, 변장, 흠뻑 젖거나 진흙투성이가 되어 한동안 그대로인 경우. 모자를 잠깐 벗거나 소매를 걷는 정도는 내지 않습니다.\n- 변신 형태(form): 몸 자체가 다른 것으로 바뀌는 경우 — 동물·사물로 변신, 크기가 크게 달라짐, 다른 존재가 됨. 한 인물이 여러 가지로 변하면 변한 것마다 하나씩 냅니다.\n- 이야기에 실제로 나오는 것만 냅니다. 나올 법한 것을 지어내지 않습니다. 같은 모습이 여러 번 나와도 한 번만 냅니다.";
+const LOOKS_WITH_CAST = `인물마다 looks에, 그 인물이 이야기(원고·시놉시스)에서 ‘기본 모습’이 아닌 모습으로 화면에 나오는 경우를 빠짐없이 적으세요. 모습마다 캐릭터 시트를 따로 그려 두고 쇼트마다 골라 씁니다.\n${LOOK_RULES}\n- 기본 의상(costume 칸)은 looks에 넣지 않습니다. 해당하는 것이 없는 인물은 빈 배열입니다.`;
+
 /** 의상·변신 뽑기: the story is read for every time a character wears something else or becomes something else. */
 function looksRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[], hasSource: boolean, input: PlanInputT): string {
   const digest = episodesDigest(eps.filter((e) => e.data.scenes.length));
@@ -174,7 +179,7 @@ function looksRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[
   if (!d.characters.some((c) => c.name.trim())) throw new Error("캐릭터가 없습니다. 먼저 캐릭터를 만드세요.");
   return `${seriesContext(d, "all")}${briefs ? `\n\n${briefs}` : ""}${digest ? `\n\n[지금까지 쓴 씬과 대본]\n${digest}` : ""}\n\n${
     hasSource ? "맨 위의 시나리오 원고와 " : ""
-  }위 내용을 처음부터 끝까지 읽고, 캐릭터가 ‘기본 모습’이 아닌 모습으로 화면에 나오는 경우를 빠짐없이 찾아 목록으로 내세요. 모습마다 캐릭터 시트를 따로 그려 두고, 쇼트마다 어느 모습인지 골라 영상을 만듭니다.\n- 의상 변형(outfit): 같은 인물이 기본 의상과 눈에 띄게 다른 옷을 입는 경우 — 갈아입음, 잠옷, 우비, 수영복, 변장, 흠뻑 젖거나 진흙투성이가 되어 한동안 그대로인 경우. 모자를 잠깐 벗거나 소매를 걷는 정도는 내지 않습니다.\n- 변신 형태(form): 몸 자체가 다른 것으로 바뀌는 경우 — 동물·사물로 변신, 크기가 크게 달라짐, 다른 존재가 됨. 한 인물이 여러 가지로 변하면 변한 것마다 하나씩 냅니다.\n- 이야기에 실제로 나오는 것만 냅니다. 나올 법한 것을 지어내지 않습니다. 같은 모습이 여러 번 나와도 한 번만 냅니다.\n- 캐릭터 목록의 ‘기본 의상’과 같은 것, ‘기본 모습 말고 나오는 모습’에 이미 있는 것은 다시 내지 않습니다.\n- 캐릭터 목록에 있는 인물만(이름 그대로). 해당하는 것이 하나도 없으면 빈 배열을 냅니다.${note(input)}`;
+  }위 내용을 처음부터 끝까지 읽고, 캐릭터가 ‘기본 모습’이 아닌 모습으로 화면에 나오는 경우를 빠짐없이 찾아 목록으로 내세요. 모습마다 캐릭터 시트를 따로 그려 두고, 쇼트마다 어느 모습인지 골라 영상을 만듭니다.\n${LOOK_RULES}\n- 캐릭터 목록의 ‘기본 의상’과 같은 것, ‘기본 모습 말고 나오는 모습’에 이미 있는 것은 다시 내지 않습니다.\n- 캐릭터 목록에 있는 인물만(이름 그대로). 해당하는 것이 하나도 없으면 빈 배열을 냅니다.${note(input)}`;
 }
 
 function assetsRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[], input: PlanInputT): string {

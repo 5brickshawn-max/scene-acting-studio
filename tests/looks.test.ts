@@ -156,6 +156,16 @@ describe("의상 변형·변신 형태", () => {
     expect(applySeriesJob(approved, "sx_looks", { looks: [] })).toBe(approved);
   });
 
+  it("characters arrive with their outfits and forms in one answer", () => {
+    const person = { name: "몰리", role: "lead", intro: "", personality: "", want: "", appearance: "", costume: "", voice: "" };
+    const answer = { characters: [{ ...person, looks: [{ kind: "form", name: "독수리", description: "분홍 독수리", where: "S#2" }, { kind: "form", name: "독 수리", description: "", where: "" }, { kind: "outfit", name: "기본", description: "", where: "" }] }, { ...person, name: "하나", looks: [] }] };
+    expect(PLAN_OUT.sx_characters.safeParse(answer).success).toBe(true);
+    const d = applySeriesJob(createSeries("t", "series"), "sx_characters", answer);
+    expect(d.characters.map((c) => [c.name, c.looks.map((l) => [l.kind, l.name, l.where])])).toEqual([["몰리", [["form", "독수리", "S#2"]]], ["하나", []]]);
+    // an answer asked for before looks existed still reads
+    expect(applySeriesJob(createSeries("t", "series"), "sx_characters", { characters: [person] }).characters[0].looks).toEqual([]);
+  });
+
   it("looks are part of the characters stage; a character without any reads as before looks existed", () => {
     const { series, hana } = setup([shot({})]);
     const none = { ...series, characters: series.characters.map((c) => ({ ...c, looks: [] })) };

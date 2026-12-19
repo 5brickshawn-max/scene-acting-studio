@@ -73,7 +73,20 @@ describe("series stage screens", () => {
     expect(plan).toContain("숫자(회차 수 × 회차당 길이)로만");
     expect(plan).not.toContain("화 제목");
     const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} />);
-    expect(cast).toContain("캐릭터 다시 만들기");
+    expect(cast).toContain("캐릭터·의상·변신 다시 만들기");
+    expect(cast).toContain("이야기에서 의상·변신 찾기");
+    expect(cast).toContain("캐릭터 목록 (1)");
+    expect(cast).toContain("의상·변신(선택)");
+    expect(cast).toContain("한 줄 소개 (나이·직업)");
+    // one tab at a time
+    expect(cast).not.toContain("기본 의상");
+    const looks = applySeriesJob(d, "sx_looks", { looks: [{ character: "하나", kind: "outfit", name: "캠핑", description: "노란 야구모자", where: "S#2" }, { character: "하나", kind: "form", name: "나비", description: "", where: "" }] });
+    const tabbed = render(looks, (doc) => <CharactersStage doc={doc} go={go} tab="looks" />);
+    expect(tabbed).toContain("시트가 아직 없는 모습 2개: 하나 · 캠핑, 하나 · 나비");
+    expect(tabbed).toContain("의상 1 · 변신 1");
+    expect(tabbed).toContain("의상·변신(선택) 2");
+    expect(tabbed).toContain("나오는 곳: S#2");
+    expect(tabbed).toContain("시트 그리기");
     expect(cast).toContain("+ 인물 더하기");
     expect(cast).toContain("승인하고 다음: 회차 작업 →");
   });
@@ -104,7 +117,7 @@ describe("series stage screens", () => {
     expect(style.match(/이 샘플 채택/g)).toHaveLength(1);
     expect(style).toContain("샘플로 채택");
     expect(style).toContain("승인하고 다음: 캐릭터 →");
-    const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} />, true, { assets });
+    const cast = render(d, (doc) => <CharactersStage doc={doc} go={go} tab="design" />, true, { assets });
     expect(cast).toContain("6. 캐릭터");
     expect(cast).toContain("하나의 기준 그림");
     expect(cast).toContain("기준 그림 후보 더 그리기");
@@ -113,7 +126,7 @@ describe("series stage screens", () => {
     // the uploaded reference and the other candidate can each become the 기준 그림
     expect(cast.match(/>기준 그림으로</g)).toHaveLength(2);
     // a reviewer sees the pictures, and no buttons that change them
-    const reviewer = render(d, (doc) => <CharactersStage doc={doc} go={go} />, false, { assets });
+    const reviewer = render(d, (doc) => <CharactersStage doc={doc} go={go} tab="design" />, false, { assets });
     expect(reviewer).toContain("https://x/p1_p.jpg");
     expect(reviewer).not.toContain(">기준 그림으로<");
     expect(reviewer).not.toContain("+ 그림 올리기");
@@ -137,11 +150,11 @@ describe("series stage screens", () => {
     expect(html).toContain("하나의 기준 그림이 아직 없습니다.");
 
     const hana = d.characters[0].id;
-    const unpicked = render(d, (doc) => <CharactersStage doc={doc} go={go} />, true, { assets });
+    const unpicked = render(d, (doc) => <CharactersStage doc={doc} go={go} tab="voice" />, true, { assets });
     expect(unpicked).toContain("목소리 고르기");
     expect(unpicked).toContain("먼저 목소리를 고르세요.");
     d = { ...d, characters: d.characters.map((c) => (c.id === hana ? { ...c, voiceId: "v2", voiceType: "preset", voiceName: "Brielle", voiceSampleAssetId: "au1", voiceSampleOf: "v1" } : c)) };
-    const voiced = render(d, (doc) => <CharactersStage doc={doc} go={go} />, true, { assets });
+    const voiced = render(d, (doc) => <CharactersStage doc={doc} go={go} tab="voice" />, true, { assets });
     expect(voiced).toContain("고른 목소리: <b>Brielle</b>");
     expect(voiced).toContain("목소리 샘플 다시 만들기");
     expect(voiced).toContain('src="https://x/au1.bin"');

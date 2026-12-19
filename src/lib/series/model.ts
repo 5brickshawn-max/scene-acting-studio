@@ -234,6 +234,8 @@ export const SeriesSchema = z.object({
    * and its production. Episodes of the same work are tied only by this: the project id of the work's first episode
    * ("" = this is the first) and the episode's number. Written when the document is made, never changed.
    */
+  /** the cast was asked for once, when the world was approved with a manuscript attached (not asked again) */
+  autoCast: z.boolean().default(false),
   work: z.object({ id: s(64), number: z.number().int().min(1).max(999).default(1) }).default({ id: "", number: 1 }),
   episodes: z.array(EpisodePlanSchema).max(MAX_EPISODES).default([]),
   characters: z.array(CharacterSchema).max(40).default([]),

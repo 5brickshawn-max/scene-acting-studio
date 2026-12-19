@@ -314,8 +314,19 @@ export function WorldStage({ doc, go }: P) {
   const w = d.world;
   const set = (p: Partial<SeriesData["world"]>) => doc.edit("world", (x) => ({ ...x, world: { ...x.world, ...p } }));
   const filled = Boolean(w.summary.trim() || w.era.trim() || w.place.trim());
+  const { ask } = usePlan();
+  // 세계관이 확정되면: with a manuscript attached, the cast — characters with their outfits and forms — is listed
+  // from it right away (once; the buttons on the characters stage ask again)
+  const hasCast = d.characters.some((c) => c.name.trim());
+  const auto = Boolean(d.source.projectId) && !d.autoCast && !(hasCast && d.characters.some((c) => c.looks.length));
+  const base = shell(doc, "world", go);
+  const onApprove = () =>
+    void (async () => {
+      const v = await doc.commit({ ...approveStage(doc.data, "world"), autoCast: doc.data.autoCast || auto }, "approve", `${STAGE_LABEL.world} 승인`);
+      if (v && auto) void ask(hasCast ? "sx_looks" : "sx_characters");
+    })();
   return (
-    <StageShell {...shell(doc, "world", go)} help="시대·장소·말·모습을 정합니다. 여기서 정한 것이 대본의 말투부터 인물의 의상, 장소·소품 그림, 영상까지 모든 단계에 들어갑니다.">
+    <StageShell {...base} onApprove={onApprove} help="시대·장소·말·모습을 정합니다. 여기서 정한 것이 대본의 말투부터 인물의 의상, 장소·소품 그림, 영상까지 모든 단계에 들어갑니다.">
       <AiButton
         kind="sx_world"
         label={filled ? "세계관·배경 다시 만들기" : "세계관·배경 만들기"}
@@ -573,56 +584,96 @@ function CharacterPictures({ doc, c }: { doc: SeriesDoc; c: Character }) {
   );
 }
 
-export function CharactersStage({ doc, go }: P) {
+const CAST_TABS = ["profile", "design", "looks", "voice"] as const;
+export type CastTab = (typeof CAST_TABS)[number];
+const CAST_TAB_LABEL: Record<CastTab, string> = { profile: "프로필", design: "외형", looks: "의상·변신(선택)", voice: "보이스" };
+
+/** 캐릭터: the list of characters, and the picked one in tabs — 프로필 · 외형 · 의상·변신 · 보이스. */
+export function CharactersStage({ doc, go, tab: firstTab }: P & { tab?: CastTab }) {
   const { canEdit } = usePlan();
   const d = doc.data;
   const set = (fn: (x: SeriesData) => SeriesData) => doc.edit("characters", fn);
   const patch = (id: string, p: Partial<Character>) => set((x) => ({ ...x, characters: x.characters.map((c) => (c.id === id ? { ...c, ...p } : c)) }));
   const filled = d.characters.length > 0;
+  const [picked, setPicked] = useState("");
+  const [tab, setTab] = useState<CastTab>(firstTab ?? "profile");
+  const c = d.characters.find((x) => x.id === picked) ?? d.characters[0] ?? null;
+  const todo = d.characters.flatMap((x) => x.looks.filter((l) => !l.sheetAssetId).map((l) => `${x.name.trim() || "이름 없음"} · ${l.name.trim() || "(이름 없음)"}`));
+  const done = (x: Character, t: CastTab) =>
+    t === "profile" ? Boolean(x.name.trim() && x.intro.trim()) : t === "design" ? Boolean(x.imageAssetId || x.sheetAssetId) : t === "looks" ? x.looks.length > 0 && x.looks.every((l) => l.sheetAssetId) : Boolean(x.voiceId);
   return (
-    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. 인물마다 참고 그림을 올리고, 스타일 단계의 화풍으로 기준 그림과 캐릭터 시트를 그립니다.">
+    <StageShell {...shell(doc, "characters", go)} help="인물의 성격과 말투는 대본으로, 외형과 의상은 그림으로 갑니다. 이름은 대본과 그림에서 인물을 가리는 열쇠라 서로 겹치면 안 됩니다. 인물을 고르면 프로필 · 외형 · 의상·변신 · 보이스 탭이 열립니다.">
       <div className="flex flex-wrap items-start gap-3">
         <AiButton
           kind="sx_characters"
-          label={filled ? "캐릭터 다시 만들기" : "캐릭터 만들기"}
+          label={filled ? "캐릭터·의상·변신 다시 만들기" : "캐릭터·의상·변신 만들기"}
           withNote
           disabled={!adoptedLogline(d)}
           reason="먼저 로그라인을 채택하세요."
-          confirm={filled ? "지금 캐릭터 전체를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
+          confirm={filled ? "지금 캐릭터 전체(그림·시트·의상·변신 포함)를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
         />
         <AiButton
           kind="sx_looks"
-          label={d.characters.some((c) => c.looks.length) ? "이야기에서 의상·변신 더 찾기" : "이야기에서 의상·변신 찾기"}
+          label={d.characters.some((x) => x.looks.length) ? "이야기에서 의상·변신 더 찾기" : "이야기에서 의상·변신 찾기"}
           withNote
           disabled={!filled}
           reason="먼저 캐릭터를 만드세요."
         />
       </div>
-      {filled && (
-        <p className="field-help -mt-1">
-          ‘의상·변신 찾기’는 원고·시놉시스·지금까지 쓴 대본을 읽어, 인물이 옷을 갈아입거나 다른 것으로 변신하는 경우를 인물별 목록으로 만듭니다. 이미 있는 모습과 그 시트는 건드리지 않고 새로 찾은 것만 더합니다. 목록이 생기면 모습마다 그림을 올리거나 시트를 그리세요.
+      <p className="field-help -mt-1">
+        원고를 붙이고 세계관을 승인하면 캐릭터 목록과 인물별 의상 변형·변신 형태 목록이 한 번에 만들어집니다. ‘더 찾기’는 지금 있는 인물과 모습·시트는 그대로 두고 새로 찾은 것만 더합니다.
+      </p>
+      {todo.length > 0 && (
+        <p className="notice notice-warn">
+          시트가 아직 없는 모습 {todo.length}개: {todo.slice(0, 12).join(", ")}
+          {todo.length > 12 ? " …" : ""}. 인물의 ‘의상·변신’ 탭에서 그림을 올리거나 시트를 그리세요.
         </p>
       )}
-      {(() => {
-        const todo = d.characters.flatMap((c) => c.looks.filter((l) => !l.sheetAssetId).map((l) => `${c.name.trim() || "이름 없음"} · ${l.name.trim() || "(이름 없음)"}`));
-        return todo.length ? <p className="notice notice-warn">시트가 아직 없는 모습 {todo.length}개: {todo.slice(0, 12).join(", ")}{todo.length > 12 ? " …" : ""}. 인물 카드의 ‘의상 변형 · 변신 형태’에서 그림을 올리거나 시트를 그리세요.</p> : null;
-      })()}
-      <ul className="grid gap-3 xl:grid-cols-2">
-        {d.characters.map((c) => (
-          <li key={c.id} className="card p-4 space-y-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="flex-1 min-w-[160px]">
-                <TextField label="이름" value={c.name} onChange={(v) => patch(c.id, { name: v })} />
-              </div>
-              <div role="group" aria-label="역할">
-                <div className="seg">
-                  {ROLES.map((r) => (
-                    <button key={r} type="button" aria-pressed={c.role === r} disabled={!canEdit} onClick={() => patch(c.id, { role: r })}>
-                      {ROLE_LABEL[r]}
-                    </button>
-                  ))}
-                </div>
-              </div>
+      <div className="grid gap-4 lg:grid-cols-[230px_minmax(0,1fr)] items-start">
+        <div className="space-y-2">
+          <div className="eyebrow">캐릭터 목록 ({d.characters.length})</div>
+          <ul className="space-y-1" aria-label="캐릭터 목록">
+            {d.characters.map((x) => {
+              const outfits = x.looks.filter((l) => l.kind === "outfit").length;
+              const forms = x.looks.length - outfits;
+              return (
+                <li key={x.id}>
+                  <button type="button" aria-current={c?.id === x.id ? "true" : undefined} onClick={() => setPicked(x.id)} className={`w-full text-left rounded-lg border px-3 py-2 ${c?.id === x.id ? "border-accent bg-[#fff1e8]" : "border-line bg-white"}`}>
+                    <span className="flex items-center gap-2">
+                      <span className="font-semibold flex-1 truncate">{x.name.trim() || "(이름 없음)"}</span>
+                      <span className="text-[12px] text-muted">{ROLE_LABEL[x.role]}</span>
+                    </span>
+                    <span className="block text-[12px] text-muted truncate">
+                      {x.imageAssetId || x.sheetAssetId ? "그림 ✓" : "그림 없음"}
+                      {outfits ? ` · 의상 ${outfits}` : ""}
+                      {forms ? ` · 변신 ${forms}` : ""}
+                      {x.voiceId ? " · 목소리 ✓" : ""}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {canEdit && d.characters.length < 40 && (
+            <button
+              className="btn btn-sm w-full"
+              onClick={() => {
+                const made = CharacterSchema.parse({ id: newId() });
+                set((x) => ({ ...x, characters: [...x.characters, made] }));
+                setPicked(made.id);
+                setTab("profile");
+              }}
+            >
+              + 인물 더하기
+            </button>
+          )}
+        </div>
+        {c ? (
+          <div className="card p-4 space-y-4 min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="text-lg font-bold flex-1 min-w-[120px] truncate">
+                {c.name.trim() || "(이름 없음)"} <span className="text-sm font-normal text-muted">{c.intro}</span>
+              </h3>
               {canEdit && (
                 <button
                   className="btn btn-sm btn-danger"
@@ -634,31 +685,64 @@ export function CharactersStage({ doc, go }: P) {
                 </button>
               )}
             </div>
-            <TextField label="한 줄 소개 (나이·직업)" value={c.intro} onChange={(v) => patch(c.id, { intro: v })} />
-            <TextField label="성격·행동 습관" rows={2} value={c.personality} onChange={(v) => patch(c.id, { personality: v })} />
-            <TextField label="원하는 것·두려워하는 것" rows={2} value={c.want} onChange={(v) => patch(c.id, { want: v })} />
-            <TextField label="외형" rows={3} value={c.appearance} onChange={(v) => patch(c.id, { appearance: v })} help="체형·얼굴·머리·색 — 그림의 기준" />
-            <TextField label="기본 의상" rows={2} value={c.costume} onChange={(v) => patch(c.id, { costume: v })} />
-            <TextField label="목소리·말투" rows={2} value={c.voice} onChange={(v) => patch(c.id, { voice: v })} />
-            <CharacterPictures doc={doc} c={c} />
-            <CharacterLooks doc={doc} c={c} />
-            <VoicePicker
-              c={c}
-              // the voice is tried and changed freely: the stage's approval stays
-              onPick={(p) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }))}
-              onLine={(v) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, voiceLine: v } : k)) }))}
-            />
-          </li>
-        ))}
-      </ul>
-      {canEdit && d.characters.length < 40 && (
-        <button
-          className="btn"
-          onClick={() => set((x) => ({ ...x, characters: [...x.characters, CharacterSchema.parse({ id: newId() })] }))}
-        >
-          + 인물 더하기
-        </button>
-      )}
+            <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label={`${c.name.trim() || "이 인물"}의 설정`}>
+              {CAST_TABS.map((t) => (
+                <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`px-3 py-2 text-[14px] font-semibold border-b-2 -mb-px ${tab === t ? "border-accent text-accent" : "border-transparent text-muted"}`}>
+                  {done(c, t) ? "✓ " : ""}
+                  {CAST_TAB_LABEL[t]}
+                  {t === "looks" && c.looks.length ? ` ${c.looks.length}` : ""}
+                </button>
+              ))}
+            </div>
+            {tab === "profile" && (
+              <div className="space-y-3" role="tabpanel">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="flex-1 min-w-[160px]">
+                    <TextField label="이름" value={c.name} onChange={(v) => patch(c.id, { name: v })} />
+                  </div>
+                  <div role="group" aria-label="역할">
+                    <div className="seg">
+                      {ROLES.map((r) => (
+                        <button key={r} type="button" aria-pressed={c.role === r} disabled={!canEdit} onClick={() => patch(c.id, { role: r })}>
+                          {ROLE_LABEL[r]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <TextField label="한 줄 소개 (나이·직업)" value={c.intro} onChange={(v) => patch(c.id, { intro: v })} />
+                <TextField label="성격·행동 습관" rows={2} value={c.personality} onChange={(v) => patch(c.id, { personality: v })} />
+                <TextField label="원하는 것·두려워하는 것" rows={2} value={c.want} onChange={(v) => patch(c.id, { want: v })} />
+                <TextField label="목소리·말투" rows={2} value={c.voice} onChange={(v) => patch(c.id, { voice: v })} help="대본이 이 말투로 쓰입니다. 실제 목소리는 ‘보이스’ 탭에서 고릅니다." />
+              </div>
+            )}
+            {tab === "design" && (
+              <div className="space-y-3" role="tabpanel">
+                <TextField label="외형" rows={3} value={c.appearance} onChange={(v) => patch(c.id, { appearance: v })} help="체형·얼굴·머리·색 — 그림의 기준" />
+                <TextField label="기본 의상" rows={2} value={c.costume} onChange={(v) => patch(c.id, { costume: v })} />
+                <CharacterPictures doc={doc} c={c} />
+              </div>
+            )}
+            {tab === "looks" && (
+              <div role="tabpanel">
+                <CharacterLooks key={c.id} doc={doc} c={c} />
+              </div>
+            )}
+            {tab === "voice" && (
+              <div role="tabpanel">
+                <VoicePicker
+                  c={c}
+                  // the voice is tried and changed freely: the stage's approval stays
+                  onPick={(p) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }))}
+                  onLine={(v) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, voiceLine: v } : k)) }))}
+                />
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="card p-8 text-center text-muted">아직 캐릭터가 없습니다. 위에서 만들거나 ‘+ 인물 더하기’를 누르세요.</p>
+        )}
+      </div>
     </StageShell>
   );
 }

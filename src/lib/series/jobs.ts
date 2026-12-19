@@ -7,6 +7,7 @@ import {
   ASSET_KINDS,
   LOOK_KINDS,
   LookSchema,
+  type Look,
   MAX_LOOKS,
   AssetItemSchema,
   MAX_ASSET_ITEMS,
@@ -96,6 +97,12 @@ const WorldOut = z.object({
   taboos: z.array(z.string()).describe("나오면 안 되는 것 (시대착오, 시청 연령에 맞지 않는 것)"),
   tone: z.string().describe("작품의 톤과 분위기, 유머의 종류"),
 });
+const LookOut = z.object({
+  kind: z.enum(LOOK_KINDS).describe("outfit: 같은 인물이 기본 의상이 아닌 다른 옷을 입음(잠옷, 우비, 변장, 수영복) · form: 몸 자체가 다른 것으로 바뀜(동물·사물로 변신, 거대화, 다른 종족)"),
+  name: z.string().describe("짧은 이름 (한국어 1~3낱말): 의상은 옷 이름(‘우비’, ‘캠핑’), 변신은 변한 것의 이름(‘독수리’, ‘우산’). 한 인물 안에서 겹치지 않게"),
+  description: z.string().describe("그림으로 그릴 수 있는 모습(한국어 1~3문장): 의상은 옷의 종류·색·무늬·모자·신발과 달라지는 머리 모양, 변신은 형태·크기·색과 원래 캐릭터에게서 남는 특징(색, 눈, 무늬). 원고에 적힌 것을 먼저 쓰고, 없는 부분은 캐릭터의 외형과 세계관에 맞게 채움"),
+  where: z.string().describe("어디에 나오는지 (한국어 한 줄): 씬 번호나 사건 — 예: ‘S#3~S#5, 비가 오기 시작한 뒤’"),
+});
 const CharacterOut = z.object({
   name: z.string().describe("이름 (대본과 그림에서 인물을 가리는 열쇠 — 서로 겹치지 않게)"),
   role: z.enum(ROLES).describe("lead 주인공 · support 조연 · minor 단역"),
@@ -105,6 +112,7 @@ const CharacterOut = z.object({
   appearance: z.string().describe("외형: 체형·얼굴·머리·피부 — 그림으로 그릴 수 있게 구체적으로"),
   costume: z.string().describe("기본 의상과 늘 지니는 것"),
   voice: z.string().describe("목소리와 말투"),
+  looks: z.array(LookOut).describe("이 인물이 이야기에서 ‘기본 모습’이 아닌 모습으로 나오는 경우 전부: 다른 옷(outfit)과 변신(form). 이야기에 실제로 나오는 것만. 없으면 빈 배열"),
 });
 export const PLAN_OUT = {
   sx_ideas: z.object({ ideas: z.array(IdeaOut) }),
@@ -158,17 +166,7 @@ export const PLAN_OUT = {
       }),
     ),
   }),
-  sx_looks: z.object({
-    looks: z.array(
-      z.object({
-        character: z.string().describe("캐릭터 이름 (캐릭터 목록의 이름 그대로)"),
-        kind: z.enum(LOOK_KINDS).describe("outfit: 같은 인물이 기본 의상이 아닌 다른 옷을 입음(잠옷, 우비, 변장, 수영복) · form: 몸 자체가 다른 것으로 바뀜(동물·사물로 변신, 거대화, 다른 종족)"),
-        name: z.string().describe("짧은 이름 (한국어 1~3낱말): 의상은 옷 이름(‘우비’, ‘캠핑’), 변신은 변한 것의 이름(‘독수리’, ‘우산’). 한 인물 안에서 겹치지 않게"),
-        description: z.string().describe("그림으로 그릴 수 있는 모습(한국어 1~3문장): 의상은 옷의 종류·색·무늬·모자·신발과 달라지는 머리 모양, 변신은 형태·크기·색과 원래 캐릭터에게서 남는 특징(색, 눈, 무늬). 원고에 적힌 것을 먼저 쓰고, 없는 부분은 캐릭터의 외형과 세계관에 맞게 채움"),
-        where: z.string().describe("어디에 나오는지 (한국어 한 줄): 씬 번호나 사건 — 예: ‘S#3~S#5, 비가 오기 시작한 뒤’"),
-      }),
-    ),
-  }),
+  sx_looks: z.object({ looks: z.array(LookOut.extend({ character: z.string().describe("캐릭터 이름 (캐릭터 목록의 이름 그대로)") })) }),
   sx_assets: z.object({
     items: z.array(
       z.object({
@@ -298,6 +296,23 @@ const world = (o: z.infer<typeof WorldOut>) =>
     taboos: o.taboos.slice(0, 16).map((r) => clip(r, 120)),
     tone: clip(o.tone, 600),
   });
+/** The looks that come with a character: named, one per name, never "기본". */
+function looksOf(items: z.infer<typeof LookOut>[]): Look[] {
+  const norm = (v: string) => v.replace(/[\s‘’'"“”]+/g, "").toLowerCase();
+  const out: Look[] = [];
+  for (const it of items) {
+    const name = clip(it.name, 60);
+    if (!name || norm(name) === "기본" || out.some((l) => norm(l.name) === norm(name)) || out.length >= MAX_LOOKS) continue;
+    out.push(LookSchema.parse({ id: newId(), kind: it.kind, name, description: clip(it.description, 600), where: clip(it.where, 200) }));
+  }
+  return out;
+}
+/** An answer from before characters came with looks (a job asked earlier, still on its way). */
+function withCharacterLooks(output: unknown): unknown {
+  const o = output as { characters?: Record<string, unknown>[] } | null;
+  if (!o || !Array.isArray(o.characters)) return output;
+  return { ...o, characters: o.characters.map((c) => (c && !("looks" in c) ? { ...c, looks: [] } : c)) };
+}
 const character = (o: z.infer<typeof CharacterOut>) =>
   CharacterSchema.parse({
     id: newId(),
@@ -309,6 +324,7 @@ const character = (o: z.infer<typeof CharacterOut>) =>
     appearance: clip(o.appearance, 800),
     costume: clip(o.costume, 600),
     voice: clip(o.voice, 600),
+    looks: looksOf(o.looks ?? []),
   });
 
 /**
@@ -328,7 +344,7 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, in
       return { ...d, loglines: [...o.loglines.map(logline), ...d.loglines].slice(0, 24) };
     }
     case "sx_scenario": {
-      const o = PLAN_OUT.sx_scenario.parse(output);
+      const o = PLAN_OUT.sx_scenario.parse(withCharacterLooks(output));
       const i = idea(o.idea);
       const l = logline(o.logline);
       let next: SeriesData = { ...d, genre: d.genre || clip(o.genre, 200), audience: d.audience || clip(o.audience, 200) };
@@ -347,7 +363,7 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, in
       return editStage(d, "plan", (x) => ({ ...x, synopsis: clip(o.synopsis, 6000) }));
     }
     case "sx_characters": {
-      const o = PLAN_OUT.sx_characters.parse(output);
+      const o = PLAN_OUT.sx_characters.parse(withCharacterLooks(output));
       return editStage(d, "characters", (x) => ({ ...x, characters: o.characters.slice(0, 40).map(character) }));
     }
     case "sx_style": {
