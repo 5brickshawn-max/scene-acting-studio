@@ -27,6 +27,7 @@ import {
   stageStatus,
   type Block,
   type EpStage,
+  type Stage,
   type EpisodeData,
   type Scene,
   type SeriesData,
@@ -36,6 +37,7 @@ import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
+import { EpisodeTabs, FlowNav, type WorkRow } from "./flow-nav";
 import { ShotsStage } from "./shots-stage";
 import { ActingStage } from "./acting-stage";
 import { VideoStage } from "./video-stage";
@@ -71,10 +73,12 @@ export function EpisodeEditor(props: {
   /** where this episode stands in the series plan now (0 = no longer in the plan) */
   number: number;
   initialAssets?: AssetView[];
+  work?: WorkRow[];
+  initialView?: string;
 }) {
   const doc = useDoc<EpisodeData, EpEdit>(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
-  const [view, setView] = useState<EpStage>(() => (props.initialData.approved.video ? "edit" : props.initialData.approved.acting ? "video" : props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
+  const [view, setView] = useState<EpStage>(() => ((EP_STAGES as readonly string[]).includes(props.initialView ?? "") ? (props.initialView as EpStage) : props.initialData.approved.video ? "edit" : props.initialData.approved.acting ? "video" : props.initialData.approved.shots ? "acting" : props.initialData.approved.script ? "shots" : props.initialData.approved.scenes ? "script" : "scenes"));
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
   const { series, number } = props;
@@ -139,7 +143,7 @@ export function EpisodeEditor(props: {
   return (
     <PlanProvider value={ctx}>
       <DocHeader
-        back={{ href: `/projects/${props.seriesId}`, label: "← 작품으로" }}
+        back={{ href: "/projects", label: "← 작품 목록" }}
         title={`${series.title || "작품"} · ${number || d.number}화`}
         sub={`회차 길이 ${fmtSeconds(series.episodeSeconds)} · 씬 ${d.scenes.length}개 · 대본 예상 ${fmtSeconds(episodeScriptSeconds(d))} · 쇼트 ${episodeShotCount(d)}개`}
         status={doc.status}
@@ -147,31 +151,23 @@ export function EpisodeEditor(props: {
         running={running}
         readOnly={!props.canEdit}
         onHistory={() => setShowHistory(true)}
-      />
-      <main className="mx-auto max-w-[1200px] px-4 sm:px-6 py-6 space-y-4">
+      >
+        {series.episodeCount === 1 && <EpisodeTabs work={props.work ?? []} currentId={props.seriesId} series={series} workspaceId={props.workspaceId} canEdit={props.canEdit} />}
+      </DocHeader>
+      <main className="mx-auto max-w-[1500px] px-4 sm:px-6 py-6 grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
+        <FlowNav
+          current={view}
+          local={(k) => (EP_STAGES as readonly string[]).includes(k)}
+          go={(k) => go(k as EpStage)}
+          status={(k) => (k === "assets" ? null : (EP_STAGES as readonly string[]).includes(k) ? epStageStatus(d, k as EpStage, mark) : stageStatus(series, k as Stage))}
+          href={(k) => `/projects/${props.seriesId}?view=${k}`}
+        />
+        <div className="min-w-0 space-y-4">
         <DocNotices doc={doc} what="회차" />
-        {number === 0 && <p className="notice notice-warn">이 회차는 지금 작품의 회차 구성에 들어 있지 않습니다(구성에서 빠졌습니다). 내용은 그대로 남아 있습니다.</p>}
+        {number === 0 && series.episodeCount > 1 && <p className="notice notice-warn">이 회차는 지금 작품의 회차 구성에 들어 있지 않습니다(구성에서 빠졌습니다). 내용은 그대로 남아 있습니다.</p>}
         {openStages.length > 0 && (
-          <p className="notice notice-info">작품의 기획 단계 중 아직 승인하지 않은 것이 있습니다: {openStages.map((s) => STAGE_LABEL[s]).join(", ")}. 기획이 바뀌면 이 회차에 ‘다시 확인 필요’가 표시됩니다.</p>
+          <p className="notice notice-info">기획 단계 중 아직 승인하지 않은 것이 있습니다: {openStages.map((s) => STAGE_LABEL[s]).join(", ")}. 기획이 바뀌면 여기 단계에 ‘다시 확인 필요’가 표시됩니다.</p>
         )}
-        <nav aria-label="회차 단계">
-          <ol className="flex flex-wrap gap-2">
-            {EP_STAGES.map((s, i) => (
-              <li key={s} className="flex-1 min-w-[150px]">
-                <button
-                  onClick={() => go(s)}
-                  aria-current={view === s ? "step" : undefined}
-                  className={`w-full rounded-lg border px-3 py-2 text-left font-semibold flex items-center gap-2 ${view === s ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
-                >
-                  <span className="flex-1">
-                    {i + 1}. {EP_STAGE_LABEL[s]}
-                  </span>
-                  <StatusPill status={epStageStatus(d, s, mark)} />
-                </button>
-              </li>
-            ))}
-          </ol>
-        </nav>
         {view === "scenes" && (
           <StageShell {...shell("scenes")} next={{ label: "대본", go: () => go("script") }} help="회차를 씬으로 나눕니다. 씬은 장소나 시간이 바뀌는 곳에서 나뉘고, 씬 카드에는 누가 무엇을 하고 씬이 끝나면 무엇이 달라지는지를 적습니다.">
             <ScenesStage doc={doc} target={series.episodeSeconds} count={series.episodeCount} hasSource={Boolean(series.source.projectId)} />
@@ -202,6 +198,7 @@ export function EpisodeEditor(props: {
             <ScriptStage doc={doc} cast={cast} chain={chain === "ep_script"} setChain={(v) => setChain(v ? "ep_script" : "")} title={`${series.title} ${number || d.number}화`.trim()} />
           </StageShell>
         )}
+        </div>
       </main>
       {showHistory && <VersionHistoryView onClose={() => setShowHistory(false)} members={members} projectId={props.projectId} doc={doc} canEdit={props.canEdit} userId={props.userId} parse={parseEpisode} />}
     </PlanProvider>

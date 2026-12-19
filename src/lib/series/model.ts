@@ -203,6 +203,12 @@ export const SeriesSchema = z.object({
   world: WorldSchema.default(() => WorldSchema.parse({})),
   synopsis: s(6000),
   style: StyleSchema.default(() => StyleSchema.parse({})),
+  /**
+   * 회차 (2026-12-19): one document is one episode with everything of its own — planning, style, characters, assets
+   * and its production. Episodes of the same work are tied only by this: the project id of the work's first episode
+   * ("" = this is the first) and the episode's number. Written when the document is made, never changed.
+   */
+  work: z.object({ id: s(64), number: z.number().int().min(1).max(999).default(1) }).default({ id: "", number: 1 }),
   episodes: z.array(EpisodePlanSchema).max(MAX_EPISODES).default([]),
   characters: z.array(CharacterSchema).max(40).default([]),
   /** 애셋 (not a stage: a library that grows with the scripts) */
@@ -221,6 +227,20 @@ export function createSeries(title: string, format: Format, opts: { episodeCount
     episodeCount: opts.episodeCount ?? d.episodeCount,
     episodeSeconds: opts.episodeSeconds ?? d.episodeSeconds,
   });
+}
+
+/** One document per episode (the way works are made now); several episodes in one document is the earlier way. */
+export const isSingle = (d: SeriesData) => d.episodeCount === 1;
+/** The episode's number in its work. `index` is its place in an earlier, many-episode document. */
+export const episodeNumber = (d: SeriesData, index = 0) => (isSingle(d) ? d.work.number : index + 1);
+/**
+ * 회차 추가: the next episode of a work — empty, or starting from a copy of this episode's world, style, characters
+ * and assets (a copy: later changes on either side stay there). The idea, logline and synopsis start empty.
+ */
+export function nextEpisode(from: SeriesData, rootId: string, number: number, copy: boolean): SeriesData {
+  // the story is this episode's own; what a work's episodes have in common is what the copy carries
+  const base = { schema: "series", title: from.title, format: from.format, genre: from.genre, audience: from.audience, ...(copy ? { world: from.world, style: from.style, characters: from.characters, assets: from.assets } : {}) };
+  return SeriesSchema.parse({ ...base, episodeCount: 1, episodeSeconds: from.episodeSeconds, work: { id: rootId, number } });
 }
 
 export const adoptedIdea = (d: SeriesData) => d.ideas.find((i) => i.id === d.ideaId) ?? null;

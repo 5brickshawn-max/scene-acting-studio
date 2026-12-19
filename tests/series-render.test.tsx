@@ -4,7 +4,8 @@ import { writeFileSync } from "node:fs";
 import type { ReactNode } from "react";
 import { PlanProvider, type PlanCtx } from "@/app/projects/[id]/series/shared";
 import { CharactersStage, IdeaStage, LoglineStage, PlanStage, StyleStage, WorldStage, type SeriesDoc } from "@/app/projects/[id]/series/stages";
-import { STAGES, approveStage, createSeries, editStage, type SeriesData } from "@/lib/series/model";
+import { ProjectList } from "@/app/projects/project-list";
+import { STAGES, approveStage, createSeries, editStage, episodeNumber, nextEpisode, type SeriesData } from "@/lib/series/model";
 import { applySeriesJob } from "@/lib/series/jobs";
 import type { Jobs } from "@/app/projects/[id]/use-jobs";
 import { EpisodeEditor } from "@/app/projects/[id]/series/episode-editor";
@@ -174,7 +175,8 @@ describe("series and episode editors", () => {
     const html = out("series", renderToStaticMarkup(<SeriesEditor {...base} initialData={d} episodeRows={[]} />));
     expect(html).toContain("← 작품 목록");
     expect(html).toContain("OTT·TV 시리즈 (가로 16:9) · 2화 × 7분");
-    expect(html).toContain("씬 구성·대본 (2화)");
+    expect(html).toContain("7. 씬 구성");
+    expect(html).toContain("13. 편집·내보내기");
     expect(html).toContain('aria-label="회차 수"');
     expect(html).toContain("= 약 14분");
     expect(html).toContain("2. 로그라인");
@@ -184,6 +186,39 @@ describe("series and episode editors", () => {
     expect(eps).toContain("회차 작업 — 씬 구성·대본");
     expect(eps).toContain("대본 작업 중");
     expect(eps).toContain("시작하기");
+  });
+
+  it("an episode that is its own document shows one line of stages, its number, and the other episodes", () => {
+    const one = nextEpisode(work(), "root", 2, true);
+    expect(one.characters.map((c) => c.name)).toEqual(work().characters.map((c) => c.name));
+    expect(one.synopsis).toBe("");
+    expect(episodeNumber(one)).toBe(2);
+    expect(nextEpisode(work(), "root", 3, false).characters).toEqual([]);
+    const rows = [{ seriesId: "root", number: 1, name: "하나와 몰리 1화" }, { seriesId: "p", number: 2, name: "하나와 몰리 2화" }];
+    const html = out("single", renderToStaticMarkup(<SeriesEditor {...base} initialData={one} episodeRows={[]} work={rows} />));
+    expect(html).toContain("하나와 몰리 · 2화");
+    expect(html).toContain('href="/projects/root"');
+    expect(html).toContain("+ 회차");
+    expect(html).toContain("이 회차의 길이");
+    expect(html).not.toContain('aria-label="회차 수"');
+    expect(html).toContain("1. ");
+    expect(html).toContain("13. 편집·내보내기");
+    const linked = renderToStaticMarkup(<SeriesEditor {...base} initialData={{ ...one, episodes: [{ id: "a", title: "", summary: "", hook: "", projectId: "ep9" }] }} episodeRows={[]} work={rows} />);
+    expect(linked).toContain('href="/projects/ep9?view=edit"');
+    const ep = renderToStaticMarkup(<EpisodeEditor {...base} initialData={createEpisode("p", 2, "하나와 몰리 2화")} seriesId="p" series={one} number={2} work={rows} initialView="script" />);
+    expect(ep).toContain('href="/projects/p?view=world"');
+    expect(ep).toContain('href="/projects/root"');
+    expect(ep).toContain('aria-current="step"');
+  });
+
+  it("the list of works shows one row per work with its episodes", () => {
+    const row = (id: string, name: string, workId: string, number: number) => ({ id, name, status: "active" as const, current_version: 1, current_step: 0, approved_through: -1, thumbnail_asset_id: null, updated_at: "2026-12-19T00:00:00Z", thumbUrl: null, docKind: "series" as const, workId, number });
+    const html = out("list", renderToStaticMarkup(<ProjectList projects={[row("b", "하나와 몰리 2화", "a", 2), row("a", "하나와 몰리", "a", 1), row("c", "다른 작품", "c", 1)]} workspaceId="w" canEdit />));
+    expect(html.split("하나와 몰리").length).toBeGreaterThan(1);
+    expect(html).toContain('href="/projects/a"');
+    expect(html).toContain('href="/projects/b"');
+    expect(html).toContain("2화");
+    expect(html).toContain("다른 작품");
   });
 
   it("the episode editor shows the episode's plan, scene cards, and the script with its estimated length", () => {

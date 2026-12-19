@@ -7,15 +7,17 @@ import { mergeJobs } from "@/lib/jobs";
 import { readProjectData } from "@/lib/domain/project";
 import { NoAccess } from "@/components/no-access";
 import type { JobView } from "@/lib/types";
-import { docKind, readEpisode, readSeries } from "@/lib/series/model";
+import { docKind, episodeNumber, readEpisode, readSeries, type SeriesData } from "@/lib/series/model";
+import type { WorkRow } from "./series/flow-nav";
 import { Editor } from "./editor";
 import { SeriesEditor, type EpisodeRow } from "./series/series-editor";
 import { EpisodeEditor } from "./series/episode-editor";
 
 export const dynamic = "force-dynamic";
 
-export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ view?: string }> }) {
   const { id } = await params;
+  const { view } = await searchParams;
   const { ctx, email, down } = await getCtx();
   if (!ctx) return <NoAccess email={email} down={down} />;
   const sb = await supabaseServer();
@@ -48,7 +50,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       : { data: [] as { id: string; current_step: number; approved_through: number; updated_at: string }[] };
     const episodeRows: EpisodeRow[] = (eps ?? []).map((e) => ({ projectId: e.id, currentStep: e.current_step, approvedThrough: e.approved_through, updatedAt: e.updated_at }));
     // pictures the series points at (anything not uploaded under this project is fetched by the editor)
-    return <SeriesEditor {...common} initialData={read.data} recovered={read.recovered} episodeRows={episodeRows} initialAssets={assets} />;
+    return <SeriesEditor {...common} initialData={read.data} recovered={read.recovered} episodeRows={episodeRows} initialAssets={assets} work={await workOf(id, read.data)} initialView={view} />;
   }
   if (kind === "episode") {
     const read = readEpisode(ver?.data);
@@ -56,7 +58,21 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     if (!sp || sp.workspace_id !== ctx.workspaceId) notFound();
     const { data: sv } = await sb.from("project_versions").select("data").eq("project_id", sp.id).eq("version", sp.current_version).single();
     const series = readSeries(sv?.data).data;
-    return <EpisodeEditor {...common} initialData={read.data} recovered={read.recovered} seriesId={sp.id} series={series} number={series.episodes.findIndex((e) => e.projectId === id) + 1} initialAssets={assets} />;
+    return <EpisodeEditor {...common} initialData={read.data} recovered={read.recovered} seriesId={sp.id} series={series} number={episodeNumber(series, series.episodes.findIndex((e) => e.projectId === id)) || 0} initialAssets={assets} work={await workOf(sp.id, series)} initialView={view} />;
+  }
+
+  /** The episodes of the work a planning document belongs to (the documents that name the same first episode). */
+  async function workOf(seriesId: string, d: SeriesData): Promise<WorkRow[]> {
+    const rootId = d.work.id || seriesId;
+    const { data: firsts, error } = await sb.from("project_versions").select("project_id, number:data->work->>number").eq("version", 1).eq("data->>schema", "series").eq("data->work->>id", rootId).limit(1000);
+    if (error) console.error("[project] work lookup failed:", error.message);
+    const numberOf = new Map(((firsts ?? []) as unknown as { project_id: string; number: string | null }[]).map((f) => [f.project_id, Number(f.number) || 1]));
+    const ids = [...new Set([rootId, seriesId, ...numberOf.keys()])];
+    const { data: rows } = await sb.from("projects").select("id, name, status, workspace_id").in("id", ids);
+    return (rows ?? [])
+      .filter((r) => r.workspace_id === ctx!.workspaceId && (r.status === "active" || r.id === seriesId))
+      .map((r) => ({ seriesId: r.id as string, name: r.name as string, number: r.id === seriesId ? d.work.number : numberOf.get(r.id) ?? 1 }))
+      .sort((a, b) => a.number - b.number);
   }
 
   const { data, recovered } = readProjectData(ver?.data);

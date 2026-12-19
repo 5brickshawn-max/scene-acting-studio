@@ -69,7 +69,7 @@ export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" 
   const has = (k: string) => order.indexOf(upTo) >= order.indexOf(k);
   const out: string[] = [];
   out.push(
-    `[작품 설정]\n제목: ${d.title || "(미정)"}\n형식: ${FORMAT_LABEL[d.format]} · 화면비 ${FORMAT_ASPECT[d.format]}\n분량: ${d.episodeCount}화 × 회차당 ${fmtSeconds(d.episodeSeconds)}${d.genre ? `\n장르: ${d.genre}` : ""}${d.audience ? `\n시청층: ${d.audience}` : ""}`,
+    `[작품 설정]\n제목: ${d.title || "(미정)"}\n형식: ${FORMAT_LABEL[d.format]} · 화면비 ${FORMAT_ASPECT[d.format]}\n분량: ${d.episodeCount === 1 ? `한 편 · ${fmtSeconds(d.episodeSeconds)}` : `${d.episodeCount}화 × 회차당 ${fmtSeconds(d.episodeSeconds)}`}${d.genre ? `\n장르: ${d.genre}` : ""}${d.audience ? `\n시청층: ${d.audience}` : ""}`,
   );
   const idea = adoptedIdea(d);
   if (has("idea") && idea) out.push(`[채택한 아이디어]\n${idea.title}\n${idea.pitch}\n훅: ${idea.hook}\n타깃: ${idea.target}${idea.tags.length ? `\n태그: ${idea.tags.join(", ")}` : ""}`);
@@ -101,7 +101,7 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
     case "sx_ideas":
       return `${seriesContext(d, "idea")}\n\n[소재·조건]\n${d.brief.trim() || "(따로 없음 — 형식과 시청층에 맞는 소재를 제안)"}${
         d.ideas.length ? `\n\n[이미 나온 아이디어 — 이것들과 겹치지 않게]\n${list(d.ideas.map((i) => `${i.title}: ${i.pitch}`))}` : ""
-      }\n\n위 조건으로 시리즈 애니메이션 아이디어 ${n}개를 만드세요. 서로 방향이 뚜렷하게 달라야 합니다(주인공의 종류, 갈등의 종류, 톤). 아이디어마다 이 형식과 분량(${d.episodeCount}화)으로 계속 이어 갈 수 있는 엔진 — 회차마다 새 사건을 낳는 장치 — 이 있어야 합니다.${note(input)}`;
+      }\n\n위 조건으로 시리즈 애니메이션 아이디어 ${n}개를 만드세요. 서로 방향이 뚜렷하게 달라야 합니다(주인공의 종류, 갈등의 종류, 톤). ${d.episodeCount === 1 ? `아이디어마다 이 길이(${fmtSeconds(d.episodeSeconds)}) 한 편 안에서 시작하고 끝나는 이야기여야 합니다.` : `아이디어마다 이 형식과 분량(${d.episodeCount}화)으로 계속 이어 갈 수 있는 엔진 — 회차마다 새 사건을 낳는 장치 — 이 있어야 합니다.`}${note(input)}`;
     case "sx_scenario":
       return `${seriesContext(d, "idea")}\n\n위 시나리오 원고를 읽고 기획 문서를 채우세요: 아이디어 카드(제목·피치·훅·타깃·태그), 로그라인(문장과 주인공·목표·장애물·대가), 세계관·배경, 시놉시스, 원고에 나오는 인물 전부, 장르와 시청층. 원고에 적힌 것을 옮기는 일입니다 — 원고에 없는 것은 지어내지 말고, 인물의 외형처럼 원고가 말하지 않는 칸은 원고에서 알 수 있는 만큼만 쓰세요.${note(input)}`;
     case "sx_loglines":
@@ -111,7 +111,7 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
     case "sx_world":
       return `${seriesContext(d, "logline")}\n\n이 작품의 세계관·배경을 정하세요. 여기서 정한 시대·장소·모습이 대본의 말투부터 인물의 의상, 장소·소품 그림, 영상까지 모든 단계에 들어갑니다. 그림으로 그릴 수 있게 구체적으로 쓰고, 나오면 안 되는 것에는 시대착오와 시청 연령에 맞지 않는 것을 적으세요.${note(input)}`;
     case "sx_plan":
-      return `${seriesContext(d, "world")}\n\n작품 전체의 시놉시스를 쓰세요: 기승전결이 보이는 6~12문장. 전체 분량(${d.episodeCount}화 × 회차당 ${fmtSeconds(d.episodeSeconds)})에 담을 수 있는 만큼의 이야기여야 합니다. ${
+      return `${seriesContext(d, "world")}\n\n${d.episodeCount === 1 ? "이 한 편" : "작품 전체"}의 시놉시스를 쓰세요: 기승전결이 보이는 6~12문장. 전체 분량(${d.episodeCount === 1 ? fmtSeconds(d.episodeSeconds) : `${d.episodeCount}화 × 회차당 ${fmtSeconds(d.episodeSeconds)}`})에 담을 수 있는 만큼의 이야기여야 합니다. ${
         src.trim() ? "원고의 사건과 순서를 그대로 요약하세요." : "시작은 세계와 주인공을 사건 속에서 소개하고, 끝은 로그라인의 질문에 답합니다."
       }${note(input)}`;
     case "sx_characters":
@@ -178,7 +178,7 @@ function seriesPictures(kind: PlanJob, d: SeriesData, input: PlanInputT) {
 
 /** `number`: where the episode stands in the plan now (the plan may have been reordered since the episode was made). */
 function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: SeriesData, src: string, input: PlanInputT): string {
-  const head = `${seriesContext(d, "all")}\n\n[지금 쓰는 회차]\n전체 ${d.episodeCount}화 가운데 ${number}화 · 회차 길이 ${fmtSeconds(d.episodeSeconds)}\n${
+  const head = `${seriesContext(d, "all")}\n\n[지금 쓰는 회차]\n${d.episodeCount === 1 ? "이 작품 한 편" : `전체 ${d.episodeCount}화 가운데 ${number}화`} · 회차 길이 ${fmtSeconds(d.episodeSeconds)}\n${
     ep.brief.trim()
       ? `이 회차의 내용(팀이 정함):\n${ep.brief.trim()}`
       : d.episodeCount === 1

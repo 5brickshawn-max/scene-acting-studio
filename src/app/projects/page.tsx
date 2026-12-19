@@ -19,11 +19,17 @@ export default async function ProjectsPage() {
     .limit(500);
   // what each row is (a series, one of its episodes, its scenario, or a scene of the earlier tool) never changes,
   // so it is read from the first version; rows this cannot tell are shown as the earlier kind
-  const { data: firsts } = await sb.from("project_versions").select("project_id, schema:data->>schema").eq("version", 1).order("created_at", { ascending: false }).limit(5000);
-  const schemaOf = new Map(((firsts ?? []) as unknown as { project_id: string; schema: string | null }[]).map((f) => [f.project_id, f.schema]));
-  const rows = ((data ?? []) as Omit<ProjectRow, "thumbUrl" | "docKind">[]).map((r) => {
+  const withWork = await sb.from("project_versions").select("project_id, schema:data->>schema, workId:data->work->>id, workNumber:data->work->>number").eq("version", 1).order("created_at", { ascending: false }).limit(5000);
+  // should the nested read fail, the list still tells the kinds apart (every document is then its own work)
+  const firsts = withWork.error ? (await sb.from("project_versions").select("project_id, schema:data->>schema").eq("version", 1).order("created_at", { ascending: false }).limit(5000)).data : withWork.data;
+  if (withWork.error) console.error("[projects] work lookup failed:", withWork.error.message);
+  const first = (firsts ?? []) as unknown as { project_id: string; schema: string | null; workId: string | null; workNumber: string | null }[];
+  const schemaOf = new Map(first.map((f) => [f.project_id, f.schema]));
+  // 회차: the documents of one work name its first episode
+  const workOf = new Map(first.map((f) => [f.project_id, { id: f.workId || f.project_id, number: Number(f.workNumber) || 1 }]));
+  const rows = ((data ?? []) as Omit<ProjectRow, "thumbUrl" | "docKind" | "workId" | "number">[]).map((r) => {
     const k = schemaOf.get(r.id);
-    return { ...r, docKind: (k === "series" || k === "episode" || k === "source" ? k : "scene") as ProjectRow["docKind"] };
+    return { ...r, workId: workOf.get(r.id)?.id ?? r.id, number: workOf.get(r.id)?.number ?? 1, docKind: (k === "series" || k === "episode" || k === "source" ? k : "scene") as ProjectRow["docKind"] };
   });
   const thumbs = await loadAssets({ ids: rows.filter((r) => r.docKind === "series").map((r) => r.thumbnail_asset_id).filter(Boolean) as string[] });
   const thumbOf = new Map(thumbs.map((a) => [a.id, a.previewUrl]));

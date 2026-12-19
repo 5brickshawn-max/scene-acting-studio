@@ -1,5 +1,7 @@
 "use client";
 import Link from "next/link";
+import { EP_STAGES, episodeNumber, isSingle, type EpStage } from "@/lib/series/model";
+import { EpisodeTabs, FlowNav, isFlowKey, type FlowKey, type WorkRow } from "./flow-nav";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
@@ -72,13 +74,22 @@ export function SeriesEditor(props: {
   members: [string, string][];
   /** the episode documents that exist, by project id */
   episodeRows: EpisodeRow[];
+  /** the episodes of this work (each its own document) */
+  work?: WorkRow[];
+  /** the stage to open on (from the menu of the production document) */
+  initialView?: string;
 }) {
   const doc = useDoc<SeriesData, Stage | "settings">(props.projectId, { data: props.initialData, version: props.initialVersion }, !props.canEdit, props.recovered, OPS);
   const jobs = useJobs(props.projectId, props.initialJobs);
   const [view, setView] = useState<View>(() => {
+    const asked = props.initialView;
+    if (asked && (asked === "assets" || (STAGES as readonly string[]).includes(asked))) return asked as View;
     const first = STAGES.find((s) => stageStatus(props.initialData, s) !== "approved");
-    return first ?? "episodes";
+    return first ?? (isSingle(props.initialData) ? "characters" : "episodes");
   });
+  const router = useRouter();
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const members = useMemo(() => new Map(props.members), [props.members]);
 
@@ -96,11 +107,35 @@ export function SeriesEditor(props: {
   const assetIds = useMemo(() => seriesAssetIds(doc.data), [doc.data]);
 
   const go = (v: View) => {
+    // one episode per document: after the planning comes its production document
+    if (v === "episodes" && isSingle(doc.data)) return void openProduction("scenes");
     setView(v);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const ctx = useMemo<PlanCtx>(() => ({ projectId: props.projectId, workspaceId: props.workspaceId, canEdit: props.canEdit && !doc.held, jobs, ask, assets, addAsset, flush: doc.flush }), [props.projectId, props.workspaceId, props.canEdit, doc.held, jobs, ask, assets, addAsset, doc.flush]);
   const d = doc.data;
+  const single = isSingle(d);
+  const number = episodeNumber(d);
+  const epId = single ? d.episodes[0]?.projectId ?? "" : "";
+  const epRow = props.episodeRows.find((r) => r.projectId === epId);
+  /** The production document (scenes to export) is made the first time one of its stages is opened. */
+  async function openProduction(k: FlowKey) {
+    if (!isFlowKey(k)) return;
+    if (epId) return router.push(`/projects/${epId}?view=${k}`);
+    setOpening(true);
+    setOpenError(null);
+    if (!(await doc.flush())) return setOpening(false);
+    const name = episodeTitle(doc.data.title, number);
+    const { data: id, error } = await supabaseBrowser().rpc("create_project", { p_workspace_id: props.workspaceId, p_name: name, p_data: createEpisode(props.projectId, number, name) });
+    if (error || !id) {
+      setOpening(false);
+      return setOpenError("제작 문서를 만들지 못했습니다: " + (error?.message ?? ""));
+    }
+    // linking the document is bookkeeping, not a change of the plan: approvals stay
+    const v = await doc.commit({ ...doc.data, episodes: episodeSlots(doc.data, 1).map((x, i) => (i === 0 ? { ...x, projectId: id as string } : x)) }, "save", "제작 문서 만들기");
+    setOpening(false);
+    if (v) router.push(`/projects/${id}?view=${k}`);
+  }
   const running = jobs.jobs.filter((j) => j.status === "queued" || j.status === "running").length;
 
   return (
@@ -108,58 +143,29 @@ export function SeriesEditor(props: {
       <AssetLoader ids={assetIds} />
       <DocHeader
         back={{ href: "/projects", label: "← 작품 목록" }}
-        title={d.title || "이름 없는 작품"}
-        sub={`${FORMAT_LABEL[d.format]} · ${d.episodeCount}화 × ${fmtSeconds(d.episodeSeconds)}`}
+        title={single ? `${d.title || "이름 없는 작품"} · ${number}화` : d.title || "이름 없는 작품"}
+        sub={single ? `${FORMAT_LABEL[d.format]} · 길이 ${fmtSeconds(d.episodeSeconds)}` : `${FORMAT_LABEL[d.format]} · ${d.episodeCount}화 × ${fmtSeconds(d.episodeSeconds)}`}
         status={doc.status}
         version={doc.version}
         running={running}
         readOnly={!props.canEdit}
         onHistory={() => setShowHistory(true)}
-      />
+      >
+        {single && <EpisodeTabs work={props.work ?? []} currentId={props.projectId} series={d} workspaceId={props.workspaceId} canEdit={props.canEdit} />}
+      </DocHeader>
       <main className="mx-auto max-w-[1500px] px-4 sm:px-6 py-6 grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
-        <nav aria-label="단계" className="lg:sticky lg:top-[84px] space-y-4">
-          <div>
-            <div className="eyebrow mb-2">기획</div>
-            <ol className="space-y-1">
-              {STAGES.map((s, i) => (
-                <li key={s}>
-                  <button
-                    onClick={() => go(s)}
-                    aria-current={view === s ? "step" : undefined}
-                    className={`w-full text-left rounded-lg border px-3 py-2 flex items-center gap-2 text-[14px] font-semibold ${view === s ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
-                  >
-                    <span className="flex-1 truncate">
-                      {i + 1}. {STAGE_LABEL[s]}
-                    </span>
-                    <StatusPill status={stageStatus(d, s)} />
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <div>
-            <div className="eyebrow mb-2">회차 작업</div>
-            <button
-              onClick={() => go("episodes")}
-              aria-current={view === "episodes" ? "step" : undefined}
-              className={`w-full text-left rounded-lg border px-3 py-2 text-[14px] font-semibold ${view === "episodes" ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
-            >
-              씬 구성·대본 ({d.episodeCount}화)
-            </button>
-            <button
-              onClick={() => go("assets")}
-              aria-current={view === "assets" ? "step" : undefined}
-              className={`mt-1 w-full text-left rounded-lg border px-3 py-2 text-[14px] font-semibold ${view === "assets" ? "border-accent bg-[#fff1e8] text-accent" : "border-line bg-white"}`}
-            >
-              애셋 — 장소·소품·의상 ({d.assets.length})
-            </button>
-          </div>
-          <p className="text-[13px] text-muted">
-            시리즈 제작 전 구간을 쓸 수 있습니다 — 써 보고 의견을 주세요
-          </p>
-        </nav>
+        <FlowNav
+          current={view === "episodes" ? null : view}
+          local={(k) => k === "assets" || (STAGES as readonly string[]).includes(k) || !single}
+          go={(k) => go(k === "assets" || (STAGES as readonly string[]).includes(k) ? (k as View) : "episodes")}
+          status={(k) => (k === "assets" ? null : (STAGES as readonly string[]).includes(k) ? stageStatus(d, k as Stage) : !single || !epRow ? null : EP_STAGES.indexOf(k as EpStage) <= epRow.approvedThrough ? "approved" : "draft")}
+          href={(k) => (epId ? `/projects/${epId}?view=${k}` : null)}
+          open={props.canEdit ? (k) => void openProduction(k) : undefined}
+          busy={opening}
+        />
         <div className="min-w-0 space-y-4">
-          <DocNotices doc={doc} what="작품" />
+          <DocNotices doc={doc} what={single ? "회차" : "작품"} />
+          {openError && <p className="notice notice-error" role="alert">{openError}</p>}
           <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
             <TitleField doc={doc} />
             <LengthFields doc={doc} />
@@ -208,8 +214,8 @@ function LengthFields({ doc }: { doc: SeriesDoc }) {
   const d = doc.data;
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="분량">
-      <span className="text-sm font-semibold text-muted">분량</span>
-      <input
+      <span className="text-sm font-semibold text-muted">{isSingle(d) ? "이 회차의 길이" : "분량"}</span>
+      {!isSingle(d) && <input
         className="input w-20"
         type="number"
         min={1}
@@ -221,14 +227,14 @@ function LengthFields({ doc }: { doc: SeriesDoc }) {
           const n = Math.max(1, Math.min(MAX_EPISODES, Math.round(Number(e.target.value) || 1)));
           doc.edit("settings", (x) => ({ ...x, episodeCount: n }));
         }}
-      />
-      <span className="text-sm">화 ×</span>
+      />}
+      {!isSingle(d) && <span className="text-sm">화 ×</span>}
       <select className="select w-auto" value={d.episodeSeconds} disabled={!canEdit} aria-label="회차당 길이" onChange={(e) => doc.edit("settings", (x) => ({ ...x, episodeSeconds: Number(e.target.value) }))}>
         {[...new Set([...LENGTHS, d.episodeSeconds])].sort((a, b) => a - b).map((sec) => (
           <option key={sec} value={sec}>{fmtSeconds(sec)}</option>
         ))}
       </select>
-      <span className="text-sm text-muted">= 약 {fmtSeconds(d.episodeCount * d.episodeSeconds)}</span>
+      {!isSingle(d) && <span className="text-sm text-muted">= 약 {fmtSeconds(d.episodeCount * d.episodeSeconds)}</span>}
     </div>
   );
 }

@@ -17,6 +17,9 @@ export type ProjectRow = {
   thumbUrl: string | null;
   /** a series, one of its episodes, its scenario text, or a scene of the earlier scene-acting tool */
   docKind: "series" | "episode" | "source" | "scene";
+  /** 회차: the work this document is an episode of (its first episode's id), and its number */
+  workId: string;
+  number: number;
 };
 
 const TABS = [
@@ -39,8 +42,18 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
   const series = useMemo(() => projects.filter((p) => p.docKind === "series"), [projects]);
   // the earlier tool's scenes: no longer made, still there to open
   const scenes = useMemo(() => projects.filter((p) => p.docKind === "scene" && p.status === "active"), [projects]);
-  const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.key, series.filter((p) => p.status === t.key).length])), [series]);
-  const visible = series.filter((p) => p.status === tab && p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.key, new Set(series.filter((p) => p.status === t.key).map((p) => p.workId)).size])), [series]);
+  // a work is its episodes: the rows of one work are shown together, named after its first episode
+  const works = useMemo(() => {
+    const groups = new Map<string, ProjectRow[]>();
+    for (const p of series.filter((x) => x.status === tab)) groups.set(p.workId, [...(groups.get(p.workId) ?? []), p]);
+    return [...groups.values()].map((eps) => {
+      const sorted = [...eps].sort((a, b) => a.number - b.number);
+      const head = sorted.find((p) => p.id === p.workId) ?? sorted[0];
+      return { head, eps: sorted, name: head.id === head.workId ? head.name : head.name.replace(/\s*\d+화$/, ""), updated: eps.reduce((t, p) => (p.updated_at > t ? p.updated_at : t), "") };
+    });
+  }, [series, tab]);
+  const visible = works.filter((w) => w.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => (a.updated < b.updated ? 1 : -1));
 
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -51,14 +64,14 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
     if (!name) return;
     setBusy(true);
     setError(null);
-    const { data, error } = await supabaseBrowser().rpc("create_project", { p_workspace_id: workspaceId, p_name: name, p_data: createSeries(name, format) });
+    const { data, error } = await supabaseBrowser().rpc("create_project", { p_workspace_id: workspaceId, p_name: name, p_data: createSeries(name, format, { episodeCount: 1 }) });
     setBusy(false);
     if (error) return setError("작품을 만들지 못했습니다: " + error.message);
     router.push(`/projects/${data}`);
   }
 
-  async function setStatus(id: string, status: ProjectRow["status"]) {
-    const { error } = await supabaseBrowser().from("projects").update({ status }).eq("id", id);
+  async function setStatus(ids: string[], status: ProjectRow["status"]) {
+    const { error } = await supabaseBrowser().from("projects").update({ status }).in("id", ids);
     if (error) return setError(error.message);
     router.refresh();
   }
@@ -79,7 +92,7 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
         <div>
           <h1 className="text-2xl font-bold">작품</h1>
           <p className="text-muted">
-            아이디어 한 줄이나 시나리오에서 시작해 시리즈 애니메이션을 만듭니다. 단계마다 AI가 초안을 내고, 팀이 고르고 고쳐 승인합니다. 저장할 때마다 버전이 쌓입니다.
+            아이디어 한 줄이나 시나리오에서 시작해 애니메이션을 회차 단위로 만듭니다. 회차 하나가 기획부터 편집·내보내기까지 모두 갖습니다. 단계마다 AI가 초안을 내고, 팀이 고르고 고쳐 승인합니다. 저장할 때마다 버전이 쌓입니다.
           </p>
         </div>
         {canEdit && !creating && (
@@ -119,7 +132,7 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
               ))}
             </div>
             <p className="field-help">
-              기본 분량 {def.episodeCount}화 × {fmtSeconds(def.episodeSeconds)} — 회차 수와 길이는 첫 단계에서 바꿉니다. 시나리오 파일도 첫 단계에서 올립니다.
+              1화부터 시작합니다(기본 길이 {fmtSeconds(def.episodeSeconds)}, 나중에 바꿀 수 있습니다). 회차는 기획부터 편집까지 각자 따로 갖고, 다음 회차는 작품 안에서 ‘+ 회차’로 더합니다. 시나리오 파일은 첫 단계에서 올립니다.
             </p>
           </div>
           <div className="flex gap-2">
@@ -150,10 +163,11 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
         <div className="card p-10 text-center text-muted">{tab === "active" ? "아직 작품이 없습니다. ‘새 작품’으로 시작하세요." : "비어 있습니다."}</div>
       ) : (
         <ul className="card divide-y divide-line">
-          {visible.map((p) => {
-            const done = Math.min(STAGES.length, p.approved_through + 1);
+          {visible.map((w) => {
+            const p = w.head;
+            const ids = w.eps.map((x) => x.id);
             return (
-              <li key={p.id} className="flex flex-wrap items-center gap-4 p-4">
+              <li key={p.workId} className="flex flex-wrap items-center gap-4 p-4">
                 <div className="flex-1 min-w-[220px]">
                   {renaming === p.id ? (
                     <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void rename(p.id); }}>
@@ -163,30 +177,36 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
                     </form>
                   ) : (
                     <Link href={`/projects/${p.id}`} className="font-semibold text-[17px] hover:underline">
-                      {p.name}
+                      {w.name}
                     </Link>
                   )}
                   <div className="text-sm text-muted flex flex-wrap gap-x-3">
-                    <span>{done >= STAGES.length ? "기획 승인 완료 · 회차 작업" : `기획 ${done}/${STAGES.length} · 다음: ${STAGE_LABEL[STAGES[done]]}`}</span>
-                    <span>v{p.current_version}</span>
-                    <span>{fmt.format(new Date(p.updated_at))}</span>
+                    <span>회차 {w.eps.length}개</span>
+                    <span>{fmt.format(new Date(w.updated))}</span>
                   </div>
                 </div>
-                <div className="flex gap-1" aria-hidden>
-                  {STAGES.map((s, i) => (
-                    <span key={s} title={STAGE_LABEL[s]} className={`h-2 w-7 rounded-full ${i < done ? "bg-ok" : "bg-line"}`} />
-                  ))}
-                </div>
+                <ul className="flex flex-wrap gap-1.5" aria-label={`${w.name}의 회차`}>
+                  {w.eps.map((x) => {
+                    const done = Math.min(STAGES.length, x.approved_through + 1);
+                    return (
+                      <li key={x.id}>
+                        <Link href={`/projects/${x.id}`} className="pill hover:border-accent" title={done >= STAGES.length ? "기획 승인 완료" : `기획 ${done}/${STAGES.length} · 다음: ${STAGE_LABEL[STAGES[done]]}`}>
+                          {x.number}화 <span className="text-muted font-normal">{done >= STAGES.length ? "제작" : `기획 ${done}/${STAGES.length}`}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
                 {canEdit && (
                   <div className="flex flex-wrap gap-2">
                     {p.status === "active" ? (
                       <>
                         <button className="btn btn-sm" onClick={() => { setRenaming(p.id); setNewName(p.name); }}>제목 변경</button>
-                        <button className="btn btn-sm" onClick={() => setStatus(p.id, "archived")}>보관</button>
-                        <button className="btn btn-sm btn-danger" onClick={() => setStatus(p.id, "trashed")}>휴지통</button>
+                        <button className="btn btn-sm" onClick={() => setStatus(ids, "archived")}>보관</button>
+                        <button className="btn btn-sm btn-danger" onClick={() => setStatus(ids, "trashed")}>휴지통</button>
                       </>
                     ) : (
-                      <button className="btn btn-sm" onClick={() => setStatus(p.id, "active")}>작업 중으로 복원</button>
+                      <button className="btn btn-sm" onClick={() => setStatus(ids, "active")}>작업 중으로 복원</button>
                     )}
                   </div>
                 )}
@@ -209,7 +229,7 @@ export function ProjectList({ projects, workspaceId, canEdit }: { projects: Proj
                   {p.name}
                 </Link>
                 <span className="text-sm text-muted">{fmt.format(new Date(p.updated_at))}</span>
-                {canEdit && <button className="btn btn-sm" onClick={() => setStatus(p.id, "archived")}>보관</button>}
+                {canEdit && <button className="btn btn-sm" onClick={() => setStatus([p.id], "archived")}>보관</button>}
               </li>
             ))}
           </ul>
