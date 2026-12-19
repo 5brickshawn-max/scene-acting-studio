@@ -147,8 +147,8 @@ export const PLAN_OUT = {
           z.object({
             kind: z.enum(["action", "dialogue"]).describe("action 지문 · dialogue 대사"),
             character: z.string().describe("대사: 말하는 인물의 이름 (캐릭터 목록의 이름 그대로). 지문은 빈 문자열"),
-            paren: z.string().describe("대사: 말하는 방식이 필요할 때만 (예: 속삭이며, 화면 밖에서). 없으면 빈 문자열"),
-            text: z.string().describe("지문: 화면에 보이는 행동·상황 한두 문장 / 대사: 실제로 말하는 말"),
+            paren: z.string().describe("대사: 말하는 방식이 필요할 때만 (예: 속삭이며, 화면 밖에서). 원고에 괄호로 적혀 있으면 그대로. 없으면 빈 문자열"),
+            text: z.string().describe("지문: 화면에 보이는 행동·상황 한두 문장 / 대사: 실제로 말하는 말 (팀이 준 원고에 있으면 원문 그대로)"),
           }),
         ),
       }),

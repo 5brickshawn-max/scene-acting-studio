@@ -23,6 +23,7 @@ import {
 import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
 import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencePrompt, sequencesOf, shotLines, speechSeconds } from "./acting";
 import { SIZE_LABEL } from "./board";
+import { changedLines, correctionRequest, type ScriptOut } from "./verbatim";
 import { ANGLE_LABEL, MOVE_LABEL } from "./board";
 
 export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오의 수석 작가이자 스토리 에디터입니다. 팀과 함께 아이디어 → 로그라인 → 세계관·배경 → 시놉시스·회차 구성 → 캐릭터 → 회차별 씬 구성 → 대본 → 쇼트 분할 → 연기 설계 순서로 작품을 개발합니다. 완성된 쇼트와 연기는 AI 영상 생성으로 넘어가 애니메이션이 됩니다.
@@ -31,6 +32,7 @@ export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오�
 - 답은 한국어로 씁니다(작품의 대사 언어가 따로 정해져 있으면 대사만 그 언어로, 요청이 영어로 쓰라고 한 칸은 영어로).
 - 팀이 이미 정한 것(채택한 아이디어·로그라인, 세계관, 인물, 회차 구성, 시나리오 원고)을 바꾸지 않고 그 위에 씁니다. 서로 어긋나는 점이 있으면 앞 단계에서 정한 쪽을 따릅니다.
 - 시나리오 원고가 있으면 원고가 기준입니다. 원고에 있는 사건·인물·대사를 그대로 살리고, 원고에 없는 설정을 지어내어 덧붙이지 않습니다.
+- 팀이 준 원고(또는 회차 내용)에 대사와 지문이 이미 쓰여 있으면 당신의 일은 쓰는 것이 아니라 옮기는 것입니다. 대사는 한 글자도 바꾸지 않고, 지문도 원문 그대로 옮깁니다. 줄이거나 합치거나 순서를 바꾸거나 새 대사·사건을 보태지 않습니다. 아래 ‘형식별 문법’과 ‘애니메이션 대본의 규칙’은 새로 쓰는 글에만 해당하며, 원고를 고치는 이유가 되지 않습니다. 분량 설정보다 원고가 우선입니다.
 - 당신의 결과는 초안입니다. 사람이 고치고 승인합니다. 그러니 무난한 평균이 아니라 구체적이고 고를 만한 안을 냅니다.
 
 형식별 문법:
@@ -183,9 +185,13 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
         ? "이 회차 하나가 작품 전체입니다: 시놉시스 전체를 이 회차에 담습니다."
         : `이 회차의 내용은 따로 정해지지 않았습니다. 시놉시스${src.trim() ? "와 원고" : ""}를 ${d.episodeCount}화로 고르게 나눴을 때 ${number}화가 맡을 부분을 쓰세요${src.trim() ? "(원고가 한 회차 분량뿐이면 원고 전체가 이 회차입니다)" : ""}.`
   }`;
+  // a script the team gave: the uploaded manuscript, or the episode's own brief when it is long enough to be one
+  const given = src.trim() ? "원고" : ep.brief.trim().length > 400 ? "위 ‘이 회차의 내용’" : "";
   if (kind === "ep_scenes")
-    return `${head}\n\n이 회차를 씬으로 나누세요. 씬은 장소나 시간이 바뀌는 곳에서 나뉩니다. 씬마다 실내/실외, 장소 이름, 시간대, 씬 카드(누가 무엇을 하고 이 씬이 끝나면 무엇이 달라지는가), 길이(초)를 씁니다. 씬 길이의 합은 ${d.episodeSeconds}초에 맞추세요. 같은 장소는 같은 이름으로 쓰고, 장소 수는 꼭 필요한 만큼만(장소마다 배경 그림을 만들어야 합니다). ${
-      src.trim() ? "원고에 이 회차의 내용이 있으면 원고의 씬 순서와 사건을 그대로 따르세요." : ""
+    return `${head}\n\n이 회차를 씬으로 나누세요. 씬은 장소나 시간이 바뀌는 곳에서 나뉩니다. 씬마다 실내/실외, 장소 이름, 시간대, 씬 카드(누가 무엇을 하고 이 씬이 끝나면 무엇이 달라지는가), 길이(초)를 씁니다. ${
+      given
+        ? `같은 장소는 같은 이름으로 씁니다.\n\n${given}에 이 회차의 내용이 있으면 그것이 그대로 이 회차입니다:\n- 씬의 수, 순서, 장소, 시간대를 원문 그대로 따릅니다. 씬을 합치거나 빼거나 새로 만들지 않습니다(원문에 씬 구분이 없으면 장소·시간이 바뀌는 곳에서만 나눕니다).\n- 씬 카드는 그 씬에서 원문에 적힌 일을 요약한 것입니다. 원문에 없는 사건을 넣지 않습니다.\n- 씬 길이는 원문의 분량으로 어림합니다(대사는 1초에 다섯 글자쯤, 지문의 동작 하나에 2~4초). 회차 길이 설정(${fmtSeconds(d.episodeSeconds)})에 맞추려고 원문을 줄이거나 늘리지 않습니다 — 합이 설정과 달라도 됩니다.`
+        : `씬 길이의 합은 ${d.episodeSeconds}초에 맞추세요. 같은 장소는 같은 이름으로 쓰고, 장소 수는 꼭 필요한 만큼만(장소마다 배경 그림을 만들어야 합니다).`
     }${note(input)}`;
   const ids = new Set(input.sceneIds ?? ep.scenes.map((sc) => sc.id));
   if (kind === "ep_acting") {
@@ -234,8 +240,10 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
     .map(({ sc, i }) => `${sceneHeading(sc, i)}\n${sc.blocks.map((b) => (b.kind === "dialogue" ? `  ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text}` : `  ${b.text}`)).join("\n")}`)
     .join("\n\n");
   const numbers = ep.scenes.map((sc, i) => (ids.has(sc.id) ? i + 1 : 0)).filter(Boolean);
-  return `${head}\n\n[씬 구성]\n${cards}${written ? `\n\n[이미 쓴 씬의 대본 — 이어서 쓰되 고치지 않음]\n${written}` : ""}\n\n씬 ${numbers.map((n) => `S#${n}`).join(", ")}의 대본을 쓰세요(답의 scene에는 이 번호를 그대로). 씬마다 지문(action)과 대사(dialogue)를 화면에 나오는 순서대로 적습니다. 지문은 한 블록에 한두 문장 — 한 블록이 대략 한 컷이 됩니다. 대사의 인물 이름은 캐릭터 목록의 이름 그대로 쓰세요. 씬마다 정해진 길이에 맞추세요: 대사는 1초에 다섯 글자쯤, 지문 한 블록은 2~4초쯤입니다. ${
-    src.trim() ? "원고에 이 씬의 대사와 지문이 있으면 그대로 옮기고, 길이를 맞추기 위해 꼭 필요한 만큼만 다듬으세요." : ""
+  return `${head}\n\n[씬 구성]\n${cards}${written ? `\n\n[이미 쓴 씬의 대본 — 이어서 쓰되 고치지 않음]\n${written}` : ""}\n\n씬 ${numbers.map((n) => `S#${n}`).join(", ")}의 대본을 쓰세요(답의 scene에는 이 번호를 그대로). 씬마다 지문(action)과 대사(dialogue)를 화면에 나오는 순서대로 적습니다. 대사의 인물 이름은 캐릭터 목록의 이름 그대로 쓰세요. ${
+    given
+      ? `\n\n${given}에 이 씬의 대사와 지문이 있으면 새로 쓰지 말고 그대로 옮기세요:\n- 대사는 원문과 한 글자도 다르지 않게, 원문의 순서대로, 하나도 빠뜨리지 않고 옮깁니다. 말투를 다듬거나 줄이거나 나누거나 합치지 않습니다. 원문에 없는 대사를 보태지 않습니다.\n- 지문도 원문의 문장 그대로 옮깁니다. 긴 지문은 문장이 끝나는 곳에서만 블록을 나눕니다(한 블록이 대략 한 컷) — 낱말은 바꾸지 않습니다. 원문에 없는 지문을 보태지 않습니다.\n- 괄호 속 연기 지시(예: (작게), (웃으며))는 paren에 원문 그대로 넣습니다.\n- 씬 길이에 맞추려고 원문을 줄이거나 늘리지 않습니다. 길이가 맞지 않아도 원문이 우선입니다.\n- 원문에 이 씬의 대사·지문이 없을 때에만 씬 카드에 따라 새로 씁니다.`
+      : "지문은 한 블록에 한두 문장 — 한 블록이 대략 한 컷이 됩니다. 씬마다 정해진 길이에 맞추세요: 대사는 1초에 다섯 글자쯤, 지문 한 블록은 2~4초쯤입니다."
   }${note(input)}`;
 }
 
@@ -286,6 +294,8 @@ export async function runPlanJob(jobId: string) {
     let text: string;
     let src = "";
     let pictures: Awaited<ReturnType<typeof imageBlocks>> = [];
+    /** the script the team gave (the manuscript, or a long episode brief): a written script is held to it */
+    let givenScript = "";
     if (what === "series") {
       const read = readSeries(ver?.data);
       if (read.recovered || kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
@@ -314,11 +324,30 @@ export async function runPlanJob(jobId: string) {
         pictures = await imageBlocks(r.items, 1024);
         if (pictures.length < r.items.length * 2) throw new Error("테이크의 장면이나 참고 그림을 읽지 못했습니다. 다시 시도하세요.");
       } else text = episodeRequest(kind, read.data, at >= 0 ? at + 1 : read.data.number, series.data, src, job.input ?? {});
+      if (kind === "ep_script") givenScript = src.trim() || (read.data.brief.trim().length > 400 ? read.data.brief : "");
     } else throw new Error("이 작업은 시리즈 작품에서만 쓸 수 있습니다.");
 
     // the scenario comes first and is the same for every job of the series: cached, so the next stage reads it cheaply
     const content = [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), ...pictures, { type: "text" as const, text }];
-    const result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], kind === "ep_review" ? "high" : "medium", deadline);
+    let result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], kind === "ep_review" ? "high" : "medium", deadline);
+    // 원고 그대로: lines that are not in the given script word for word go back once
+    const off = givenScript ? changedLines(givenScript, result.output as ScriptOut) : [];
+    if (off.length && deadline - Date.now() > 120_000) {
+      try {
+        const again = await callClaude(
+          PLAN_OUT[kind],
+          SERIES_SYSTEM,
+          [{ role: "user", content }, { role: "assistant", content: JSON.stringify(result.output) }, { role: "user", content: correctionRequest(off) }],
+          "medium",
+          deadline,
+        );
+        const left = changedLines(givenScript, again.output as ScriptOut);
+        console.info(`[ai] ep_script: ${off.length} lines differed from the given script, ${left.length} after the correction`);
+        if (left.length < off.length) result = again;
+      } catch (e) {
+        console.error(aiErrorLog(job.kind, e)); // the first answer stands
+      }
+    }
     const u = result.usage;
     console.info(`[ai] ${kind} (${u.model}): input ${u.input} (cache read ${u.cacheRead}, cache write ${u.cacheWrite}), output ${u.output}`);
     await sb
