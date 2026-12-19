@@ -17,6 +17,7 @@ import {
   readEpisode,
   readSeries,
   sceneHeading,
+  shotLooks,
   type EpisodeData,
   type SeriesData,
 } from "./model";
@@ -86,7 +87,7 @@ export function seriesContext(d: SeriesData, upTo: "idea" | "logline" | "world" 
     out.push(
       `[캐릭터]\n${d.characters
         .filter((c) => c.name.trim())
-        .map((c) => `${c.name} (${ROLE_LABEL[c.role]}) — ${c.intro}\n  성격: ${c.personality}\n  원하는 것·두려움: ${c.want}\n  외형: ${c.appearance}\n  의상: ${c.costume}\n  목소리·말투: ${c.voice}`)
+        .map((c) => `${c.name} (${ROLE_LABEL[c.role]}) — ${c.intro}\n  성격: ${c.personality}\n  원하는 것·두려움: ${c.want}\n  외형: ${c.appearance}\n  의상: ${c.costume}\n  목소리·말투: ${c.voice}${looksText(c)}`)
         .join("\n")}`,
     );
   return out.join("\n\n");
@@ -150,13 +151,28 @@ function episodesDigest(eps: { number: number; data: EpisodeData }[]): string {
   return out.join("\n\n");
 }
 
+/** How a character looks in a shot, when it is not the base design: " [변신 형태 ‘독수리’]". */
+function lookNote(d: SeriesData, sh: EpisodeData["scenes"][number]["shots"][number], characterId: string) {
+  const c = d.characters.find((x) => x.id === characterId);
+  if (!c) return "";
+  const { look, from } = shotLooks(c, sh);
+  const word = (l: typeof look) => (l ? `${l.kind === "form" ? "변신 형태" : "의상"} ‘${l.name.trim()}’` : "기본 모습");
+  return from !== undefined ? ` [이 쇼트 안에서 ${word(from)}에서 ${word(look)}(으)로 바뀜]` : look ? ` [${word(look)}]` : "";
+}
+
+/** A character's other looks, as the AI reads them (names are used as written). */
+function looksText(c: SeriesData["characters"][number]) {
+  const named = c.looks.filter((l) => l.name.trim());
+  return named.length ? `\n  기본 모습 말고 나오는 모습: ${named.map((l) => `‘${l.name.trim()}’(${l.kind === "form" ? "변신 형태" : "의상 변형"}${l.description.trim() ? `: ${l.description.replace(/\s+/g, " ").trim().slice(0, 120)}` : ""})`).join(", ")}` : "";
+}
+
 function assetsRequest(d: SeriesData, eps: { number: number; data: EpisodeData }[], input: PlanInputT): string {
   const digest = episodesDigest(eps.filter((e) => e.data.scenes.length));
   return `${seriesContext(d, "all")}${digest ? `\n\n[지금까지 쓴 회차의 씬과 대본]\n${digest}` : ""}${
     d.assets.length ? `\n\n[이미 있는 애셋 — 다시 내지 않음]\n${list(d.assets.map((a) => `${a.kind} ${a.name}`))}` : ""
   }\n\n이 작품에 필요한 애셋을 뽑으세요: 장소(location), 소품(prop), 의상(costume). 애셋마다 그림을 한 번 그려 두고 스토리보드와 영상에서 계속 다시 씁니다.\n- 장소: ${
     digest ? "씬 제목에 나온 장소를 빠짐없이, 이름은 씬 제목에 쓰인 그대로. 같은 장소가 실내·실외나 낮·밤으로 나뉘어도 하나로 냅니다(모습에 차이를 적음)." : "아직 쓴 회차가 없으니 시놉시스와 세계관에서 주 무대가 될 장소를 냅니다."
-  }\n- 소품: 이야기에서 역할이 있고 두 번 이상 나오거나 클로즈업될 물건만(탈것 포함). 배경에 묻히는 물건은 내지 않습니다.\n- 의상: 캐릭터의 기본 의상은 이미 있으니, 갈아입는 옷(잠옷, 우비, 변장)만 냅니다.\n모습은 세계관의 ‘모습’과 스타일에 어긋나지 않게, 그림으로 그릴 수 있게 구체적으로 쓰세요. 꼭 필요한 것만: 장소는 많아도 12곳, 소품은 12개 안쪽.${note(input)}`;
+  }\n- 소품: 이야기에서 역할이 있고 두 번 이상 나오거나 클로즈업될 물건만(탈것 포함). 배경에 묻히는 물건은 내지 않습니다.\n- 의상: 캐릭터의 기본 의상과 캐릭터 목록의 ‘기본 모습 말고 나오는 모습’에 이미 있는 것은 내지 않습니다. 거기에 없는 갈아입는 옷(잠옷, 우비, 변장)만 냅니다.\n모습은 세계관의 ‘모습’과 스타일에 어긋나지 않게, 그림으로 그릴 수 있게 구체적으로 쓰세요. 꼭 필요한 것만: 장소는 많아도 12곳, 소품은 12개 안쪽.${note(input)}`;
 }
 
 /** The pictures a job reads (labelled, in order). */
@@ -209,7 +225,7 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
                   const no = q.first + k + 1;
                   const said = shotLines(sc, sh);
                   const stage = sc.blocks.filter((b) => sh.blockIds.includes(b.id) && b.kind === "action").map((b) => b.text.trim());
-                  return `    쇼트 ${no}: ${sh.size} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]} · ${sh.seconds}초 · 화면에 ${sh.characterIds.map((id) => name.get(id)).filter(Boolean).join(", ") || "인물 없음"}\n      설명: ${sh.description}${stage.length ? `\n      지문: ${stage.join(" ")}` : ""}${said.map((b) => `\n      대사 ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text} [약 ${speechSeconds(b.text)}초]`).join("")}`;
+                  return `    쇼트 ${no}: ${sh.size} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]} · ${sh.seconds}초 · 화면에 ${sh.characterIds.map((id) => (name.get(id) ? `${name.get(id)}${lookNote(d, sh, id)}` : "")).filter(Boolean).join(", ") || "인물 없음"}\n      설명: ${sh.description}${stage.length ? `\n      지문: ${stage.join(" ")}` : ""}${said.map((b) => `\n      대사 ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text} [약 ${speechSeconds(b.text)}초]`).join("")}`;
                 })
                 .join("\n")}`,
           )
@@ -229,7 +245,11 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
     const props = d.assets.filter((a) => a.kind !== "location");
     return `${head}\n\n[쇼트로 나눌 씬의 대본 — 블록마다 번호]\n${scripts}${props.length ? `\n\n[애셋(소품·의상) — 이름 그대로 씀]\n${list(props.map((a) => `${a.name}: ${a.description.slice(0, 80)}`))}` : ""}\n\n씬 ${asked
       .map(({ i }) => `S#${i + 1}`)
-      .join(", ")}을 쇼트로 나누세요(답의 scene에는 이 번호를 그대로). 쇼트는 영상 모델에 보낼 한 컷입니다.\n- 대본의 모든 블록이 어느 쇼트엔가 들어가야 합니다(blocks). 지문 한 블록이 대략 한 쇼트이고, 짧은 대사 여럿은 한 쇼트로 묶거나 말하는 사람과 듣는 사람의 쇼트로 나눕니다.\n- 씬의 첫 쇼트는 장소와 인물의 자리가 보이는 넓은 쇼트로 시작하는 것이 기본입니다. 같은 인물을 같은 크기·같은 방향으로 연달아 잡지 마세요(점프컷). 감정이 올라가면 가까이, 상황이 바뀌면 넓게.\n- 쇼트 길이는 2~8초, 씬의 쇼트 길이 합은 씬 길이에 맞춥니다. 영상 모델은 한 쇼트에서 여러 동작을 잘 못 하니 한 쇼트에 동작 하나.\n- 화면비는 ${FORMAT_ASPECT[d.format]}입니다${d.format === "shorts" ? "(세로 화면: 인물 한두 명을 가까이 잡는 쇼트가 잘 맞고, 가로로 늘어선 여러 명은 담기 어렵습니다)" : ""}.\n\n[콘티 더미의 자리 — 좌표 규칙]\n단위는 미터. 바닥은 x(화면 오른쪽 +), z(카메라 쪽 +) 평면이고 무대는 x, z 모두 -6~6 안에 둡니다. rot은 바라보는 방향(도): 0은 +z(카메라 쪽), 90은 +x, -90은 -x, 180은 -z. 마주 보는 두 사람은 1~1.5m 떨어뜨려 서로를 향하게(예: 왼쪽 사람 x -0.7 rot 90, 오른쪽 사람 x 0.7 rot -90). 인물끼리, 인물과 세트가 겹치지 않게 하세요. bearing은 찍히는 인물에서 본 카메라의 방향입니다: 한 씬 안에서는 카메라가 늘 +z 쪽(-80~80)에 머물러 180도 선을 넘지 않게 하고, 말하는 사람을 잡을 때는 그 사람의 얼굴이 보이는 쪽으로 돌립니다.${note(input)}`;
+      .join(", ")}을 쇼트로 나누세요(답의 scene에는 이 번호를 그대로). 쇼트는 영상 모델에 보낼 한 컷입니다.\n- 대본의 모든 블록이 어느 쇼트엔가 들어가야 합니다(blocks). 지문 한 블록이 대략 한 쇼트이고, 짧은 대사 여럿은 한 쇼트로 묶거나 말하는 사람과 듣는 사람의 쇼트로 나눕니다.\n- 씬의 첫 쇼트는 장소와 인물의 자리가 보이는 넓은 쇼트로 시작하는 것이 기본입니다. 같은 인물을 같은 크기·같은 방향으로 연달아 잡지 마세요(점프컷). 감정이 올라가면 가까이, 상황이 바뀌면 넓게.\n- 쇼트 길이는 2~8초, 씬의 쇼트 길이 합은 씬 길이에 맞춥니다. 영상 모델은 한 쇼트에서 여러 동작을 잘 못 하니 한 쇼트에 동작 하나.${
+      d.characters.some((c) => c.looks.some((l) => l.name.trim()))
+        ? "\n- 모습(looks): 캐릭터 목록에 ‘기본 모습 말고 나오는 모습’이 있는 인물이 그 의상을 입었거나 그 형태로 변신해 있는 쇼트마다 looks에 적습니다(look은 목록의 이름 그대로). 대본에서 갈아입거나 변신한 뒤에는 되돌아오기 전까지 뒤 쇼트에도 계속 적고, 기본 모습인 쇼트에는 적지 않습니다. 갈아입거나 변신하는 것이 그 쇼트의 화면에서 보이면 from에 바뀌기 전 모습의 이름(기본 모습이면 ‘기본’)을 적고, 컷이 바뀌면서 이미 바뀌어 있으면 from은 빈 문자열입니다. 화면에서 기본 모습으로 되돌아오는 쇼트는 look에 ‘기본’, from에 되돌아오기 전 모습의 이름을 적습니다. 변신은 쇼트 하나를 따로 주는 것이 좋습니다."
+        : ""
+    }\n- 화면비는 ${FORMAT_ASPECT[d.format]}입니다${d.format === "shorts" ? "(세로 화면: 인물 한두 명을 가까이 잡는 쇼트가 잘 맞고, 가로로 늘어선 여러 명은 담기 어렵습니다)" : ""}.\n\n[콘티 더미의 자리 — 좌표 규칙]\n단위는 미터. 바닥은 x(화면 오른쪽 +), z(카메라 쪽 +) 평면이고 무대는 x, z 모두 -6~6 안에 둡니다. rot은 바라보는 방향(도): 0은 +z(카메라 쪽), 90은 +x, -90은 -x, 180은 -z. 마주 보는 두 사람은 1~1.5m 떨어뜨려 서로를 향하게(예: 왼쪽 사람 x -0.7 rot 90, 오른쪽 사람 x 0.7 rot -90). 인물끼리, 인물과 세트가 겹치지 않게 하세요. bearing은 찍히는 인물에서 본 카메라의 방향입니다: 한 씬 안에서는 카메라가 늘 +z 쪽(-80~80)에 머물러 180도 선을 넘지 않게 하고, 말하는 사람을 잡을 때는 그 사람의 얼굴이 보이는 쪽으로 돌립니다.${note(input)}`;
   }
   const cards = ep.scenes
     .map((sc, i) => `${sceneHeading(sc, i)} (${fmtSeconds(sc.seconds)})${ids.has(sc.id) ? " ← 이번에 쓸 씬" : sc.blocks.length ? " (이미 씀)" : ""}\n  ${sc.summary}`)

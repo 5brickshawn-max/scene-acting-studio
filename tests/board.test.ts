@@ -93,8 +93,8 @@ describe("쇼트 분할", () => {
         set: [{ type: "tree", label: "큰 나무", x: -2, z: -2, rot: 0 }],
         staging: [{ name: "하나", x: 0, z: 0, rot: 0, pose: "stand" }, { name: "아빠", x: 0.1, z: 0, rot: -90, pose: "stand" }],
         shots: [
-          { size: "WS", angle: "eye", move: "static", lens: 24, seconds: 4, description: "숲 한가운데 하나가 손전등을 켠다.", characters: ["하나", "아빠"], assets: ["손전등"], blocks: [1], bearing: 0, moved: [] },
-          { size: "MCU", angle: "low", move: "push_in", lens: 52, seconds: 2.3, description: "아빠가 부른다.", characters: ["아빠", "유령"], assets: [], blocks: [2, 9], bearing: 400, moved: [{ name: "아빠", x: 2, z: 1, rot: -90, pose: "run" }] },
+          { size: "WS", angle: "eye", move: "static", lens: 24, seconds: 4, description: "숲 한가운데 하나가 손전등을 켠다.", characters: ["하나", "아빠"], assets: ["손전등"], looks: [], blocks: [1], bearing: 0, moved: [] },
+          { size: "MCU", angle: "low", move: "push_in", lens: 52, seconds: 2.3, description: "아빠가 부른다.", characters: ["아빠", "유령"], assets: [], looks: [], blocks: [2, 9], bearing: 400, moved: [{ name: "아빠", x: 2, z: 1, rot: -90, pose: "run" }] },
         ],
       },
     ],

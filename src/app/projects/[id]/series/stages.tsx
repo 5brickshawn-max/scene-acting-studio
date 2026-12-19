@@ -29,6 +29,7 @@ import type { Doc } from "../use-project-doc";
 import { IMAGE_MODELS } from "@/lib/higgsfield/models";
 import { AiButton, LineList, StageShell, TextField, usePlan } from "./shared";
 import { GenBox, RefImages, Thumb, VoicePicker, seriesModel } from "./visual";
+import { CharacterLooks } from "./looks";
 
 /** "settings": the episode count and length — changed at any time, re-opening no stage */
 export type SeriesDoc = Doc<SeriesData, Stage | "settings">;
@@ -479,7 +480,8 @@ function CharacterPictures({ doc, c }: { doc: SeriesDoc; c: Character }) {
   const model = seriesModel(doc.data.style.model);
   const patch = (p: Partial<Character>) => doc.edit("characters", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }));
   const keep = (p: Partial<Character>) => doc.edit("settings", (x) => ({ ...x, characters: x.characters.map((k) => (k.id === c.id ? { ...k, ...p } : k)) }));
-  const mine = (j: { input: unknown }) => (j.input as { characterId?: string } | null)?.characterId === c.id;
+  // (a look's sheet is its own job: see CharacterLooks)
+  const mine = (j: { input: unknown }) => (j.input as { characterId?: string; lookId?: string } | null)?.characterId === c.id && !(j.input as { lookId?: string } | null)?.lookId;
   const name = c.name.trim() || "이 인물";
   const asBase = (id: string) =>
     canEdit && c.imageAssetId !== id ? (
@@ -623,6 +625,7 @@ export function CharactersStage({ doc, go }: P) {
             <TextField label="기본 의상" rows={2} value={c.costume} onChange={(v) => patch(c.id, { costume: v })} />
             <TextField label="목소리·말투" rows={2} value={c.voice} onChange={(v) => patch(c.id, { voice: v })} />
             <CharacterPictures doc={doc} c={c} />
+            <CharacterLooks doc={doc} c={c} />
             <VoicePicker
               c={c}
               // the voice is tried and changed freely: the stage's approval stays

@@ -87,6 +87,28 @@ export const ROLES = ["lead", "support", "minor"] as const;
 export type Role = (typeof ROLES)[number];
 export const ROLE_LABEL: Record<Role, string> = { lead: "주인공", support: "조연", minor: "단역" };
 
+/**
+ * 모습: what a character looks like besides the base design — another outfit (의상 변형), or another body
+ * altogether (변신 형태: an eagle, an umbrella). Each has its own sheet; a shot says which one it shows.
+ */
+export const LOOK_KINDS = ["outfit", "form"] as const;
+export type LookKind = (typeof LOOK_KINDS)[number];
+export const LOOK_KIND_LABEL: Record<LookKind, string> = { outfit: "의상", form: "변신" };
+export const MAX_LOOKS = 24;
+export const MAX_LOOK_REFS = 4;
+export const LookSchema = z.object({
+  id: z.string(),
+  kind: z.enum(LOOK_KINDS).default("outfit"),
+  name: s(60),
+  /** outfit: the clothes and hair that differ from the base · form: what the form looks like */
+  description: s(600),
+  refAssetIds: ids(MAX_LOOK_REFS),
+  /** the sheet of this look: what the pictures and videos of the shots that show it are drawn from */
+  sheetAssetId: s(64),
+  images: ids(MAX_CANDIDATES),
+});
+export type Look = z.infer<typeof LookSchema>;
+
 export const CharacterSchema = z.object({
   id: z.string(),
   name: s(60),
@@ -117,6 +139,8 @@ export const CharacterSchema = z.object({
   voiceSampleAssetId: s(64),
   /** the voice the sample was made with (a sample of another voice is marked as old) */
   voiceSampleOf: s(80),
+  /** 의상 변형·변신 형태 (the base design above is the look of every shot that names no other) */
+  looks: z.array(LookSchema).max(MAX_LOOKS).default([]),
 });
 
 /** 애셋: the places, props and costumes the episodes use — each with its own picture, drawn once and reused. */
@@ -271,7 +295,8 @@ function stageContent(d: SeriesData, stage: Stage): unknown {
     case "characters":
       // the candidates to pick from are not a decision
       // (nor is the voice: it is tried and changed freely, and no later text is written from it)
-      return d.characters.map((c) => ({ ...c, images: [], voiceId: "", voiceType: "", voiceName: "", voiceLine: "", voiceSampleAssetId: "", voiceSampleOf: "" }));
+      // a character without other looks reads as it did before looks existed, so earlier approvals stand
+      return d.characters.map((c) => ({ ...c, images: [], looks: c.looks.length ? c.looks.map((l) => ({ ...l, images: [] })) : undefined, voiceId: "", voiceType: "", voiceName: "", voiceLine: "", voiceSampleAssetId: "", voiceSampleOf: "" }));
   }
 }
 
@@ -497,6 +522,10 @@ export const ShotSchema = z.object({
   description: s(800),
   /** who is in the frame (series character ids) */
   characterIds: z.array(z.string().max(64)).max(12).default([]),
+  /** 모습: the look each character has in this shot (character id → look id; none = the base design) */
+  looks: z.record(z.string().max(64), z.string().max(64)).default({}),
+  /** a change seen on screen: the look the character has when the shot begins (character id → look id, "base") */
+  lookFrom: z.record(z.string().max(64), z.string().max(64)).default({}),
   /** props and costumes that matter in this shot (series asset ids; the place comes from the scene) */
   assetIds: z.array(z.string().max(64)).max(12).default([]),
   /** the script blocks this shot plays (their ids) */
@@ -682,7 +711,7 @@ export function epBasis(d: EpisodeData, stage: EpStage, seriesMark: string) {
   const script = d.scenes.map((sc) => sc.blocks.map((b) => [b.kind, b.character, b.paren, b.text]));
   if (stage === "shots") return hash([seriesMark, cards, script]);
   // the acting follows the shots: what each shows, how it is framed, who is in it and what they say
-  const shots = d.scenes.map((sc) => sc.shots.map((sh) => [sh.size, sh.angle, sh.move, sh.seconds, sh.description, sh.characterIds, sh.blockIds, sh.seqBreak]));
+  const shots = d.scenes.map((sc) => sc.shots.map((sh) => [sh.size, sh.angle, sh.move, sh.seconds, sh.description, sh.characterIds, sh.blockIds, sh.seqBreak, ...(Object.keys(sh.looks).length || Object.keys(sh.lookFrom).length ? [sh.looks, sh.lookFrom] : [])]));
   if (stage === "acting") return hash([seriesMark, cards, script, shots]);
   // the video follows the acting (what the prompts are written from) and which take is picked
   const video = d.scenes.map((sc) => [sc.shots.map((sh) => [sh.id, sh.acting, sh.assetIds, sh.lens]), sc.seqs, Object.entries(sc.clips).filter(([, c]) => c.pick).map(([id, c]) => [id, c.pick]).sort()]);
@@ -860,6 +889,52 @@ export function addCharacterPicture(d: SeriesData, characterId: string, assetId:
   return editStage(d, "characters", (x) => put(x, { images, ...(sheet ? { sheetAssetId: assetId } : { imageAssetId: assetId }) }));
 }
 
+/** A look's sheet was drawn: a candidate of that look, and its sheet when it has none yet. */
+export function addLookPicture(d: SeriesData, characterId: string, lookId: string, assetId: string): SeriesData {
+  const look = d.characters.find((x) => x.id === characterId)?.looks.find((l) => l.id === lookId);
+  if (!look) return d;
+  const put = (x: SeriesData, p: Partial<Look>) => ({ ...x, characters: x.characters.map((c) => (c.id === characterId ? { ...c, looks: c.looks.map((l) => (l.id === lookId ? { ...l, ...p } : l)) } : c)) });
+  const images = front(look.images, assetId, MAX_CANDIDATES);
+  if (look.sheetAssetId) return put(d, { images });
+  return editStage(d, "characters", (x) => put(x, { images, sheetAssetId: assetId }));
+}
+
+/** The looks a shot shows of one character: the one it has, and — when it changes on screen — the one it starts in. `null` is the base design. */
+export function shotLooks(c: Character, sh: Pick<Shot, "looks" | "lookFrom">): { look: Look | null; from: Look | null | undefined } {
+  const find = (id: string | undefined) => c.looks.find((l) => l.id === id) ?? null;
+  const look = find(sh.looks[c.id]);
+  const fromId = sh.lookFrom[c.id];
+  const from = fromId ? find(fromId) : undefined;
+  // "changes" from a look into the same look is no change
+  return { look, from: from === undefined || from === look ? undefined : from };
+}
+
+/**
+ * A shot's look of one character is set ("" = the base design). A look holds until it changes again, so the shots
+ * after it in the scene that still showed the earlier look follow — up to the first one that shows another.
+ */
+export function setShotLook(shots: Shot[], shotId: string, characterId: string, lookId: string): Shot[] {
+  const at = shots.findIndex((sh) => sh.id === shotId);
+  if (at < 0) return shots;
+  const was = shots[at].looks[characterId] ?? "";
+  const put = (sh: Shot): Shot => {
+    const looks = { ...sh.looks };
+    if (lookId) looks[characterId] = lookId;
+    else delete looks[characterId];
+    const lookFrom = { ...sh.lookFrom };
+    // "changes from X into X" is no change
+    if ((lookFrom[characterId] === "base" ? "" : lookFrom[characterId]) === lookId) delete lookFrom[characterId];
+    return { ...sh, looks, lookFrom };
+  };
+  let follow = true;
+  return shots.map((sh, i) => {
+    if (i < at) return sh;
+    if (i === at) return put(sh);
+    follow = follow && (sh.looks[characterId] ?? "") === was && !sh.lookFrom[characterId];
+    return follow ? put(sh) : sh;
+  });
+}
+
 /** An asset's picture was drawn: a candidate, and the asset's picture when it has none yet. */
 export function addAssetPicture(d: SeriesData, itemId: string, assetId: string): SeriesData {
   if (!d.assets.some((a) => a.id === itemId)) return d;
@@ -884,7 +959,7 @@ export function seriesAssetIds(d: SeriesData): string[] {
         ...d.style.refAssetIds,
         d.style.sampleAssetId,
         ...d.style.candidates,
-        ...d.characters.flatMap((c) => [...c.refAssetIds, c.imageAssetId, c.sheetAssetId, ...c.images, c.voiceSampleAssetId]),
+        ...d.characters.flatMap((c) => [...c.refAssetIds, c.imageAssetId, c.sheetAssetId, ...c.images, c.voiceSampleAssetId, ...c.looks.flatMap((l) => [...l.refAssetIds, l.sheetAssetId, ...l.images])]),
         ...d.assets.flatMap((a) => [...a.refAssetIds, a.imageAssetId, ...a.images]),
       ].filter(Boolean),
     ),

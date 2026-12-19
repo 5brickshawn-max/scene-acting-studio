@@ -86,7 +86,7 @@ describe("연기·영상 프롬프트", () => {
     const sc = d.scenes[0];
     const [first, second] = sequencesOf(sc);
     const r = sequencePrompt(series, d, sc, first);
-    expect(r.refs).toEqual([
+    expect(r.refs.map(({ n, kind, name, assetId }) => ({ n, kind, name, assetId }))).toEqual([
       { n: 1, kind: "character", name: "하나", assetId: "sheet-hana" },
       { n: 2, kind: "location", name: "캠핑장", assetId: "pic-캠핑장" },
       { n: 3, kind: "prop", name: "손전등", assetId: "pic-손전등" },

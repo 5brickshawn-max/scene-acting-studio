@@ -201,6 +201,9 @@ export const PLAN_OUT = {
             description: z.string().describe("이 쇼트에서 화면에 보이는 것과 일어나는 일 (한국어 한두 문장, 카메라 용어 없이)"),
             characters: z.array(z.string()).describe("화면에 나오는 캐릭터 이름 (ots·pov는 찍히는 인물을 먼저)"),
             assets: z.array(z.string()).describe("이 쇼트에서 중요한 소품·의상 이름 (애셋 목록 그대로). 없으면 빈 배열"),
+            looks: z
+              .array(z.object({ character: z.string().describe("캐릭터 이름"), look: z.string().describe("이 쇼트에서의 모습: 캐릭터 목록의 ‘기본 모습 말고 나오는 모습’ 이름 그대로"), from: z.string().describe("이 쇼트의 화면에서 바뀌는 경우에만: 바뀌기 전 모습의 이름(기본 모습이면 ‘기본’). 아니면 빈 문자열") }))
+              .describe("기본 모습이 아닌 의상·변신 형태로 나오는 인물만. 없으면 빈 배열"),
             blocks: z.array(z.number().int()).describe("이 쇼트가 맡는 대본 블록 번호들"),
             bearing: z.number().describe("찍히는 인물에서 본 카메라의 방향(도): 0이면 +z 쪽에서 봄. 한 씬 안에서는 -80~80"),
             moved: z
@@ -393,6 +396,33 @@ function spread(figs: Fig[]): Fig[] {
   return out;
 }
 
+/** An answer from before shots named looks (a job asked earlier, still on its way) reads as "everyone in the base design". */
+function withShotLooks(output: unknown): unknown {
+  const o = output as { scenes?: { shots?: Record<string, unknown>[] }[] } | null;
+  if (!o || !Array.isArray(o.scenes)) return output;
+  return { ...o, scenes: o.scenes.map((sc) => (Array.isArray(sc?.shots) ? { ...sc, shots: sc.shots.map((sh) => (sh && !("looks" in sh) ? { ...sh, looks: [] } : sh)) } : sc)) };
+}
+
+/** 모습: the AI names each look; the shot keeps ids (a name that matches nothing is the base design). */
+function shotLookIds(named: { character: string; look: string; from: string }[], characterIds: string[], series?: SeriesData) {
+  const looks: Record<string, string> = {};
+  const lookFrom: Record<string, string> = {};
+  const norm = (v: string) => v.replace(/[\s‘’'"“”]+/g, "").toLowerCase();
+  for (const n of named) {
+    const c = series?.characters.find((x) => x.name.trim() && norm(x.name) === norm(n.character));
+    if (!c || !characterIds.includes(c.id)) continue;
+    const find = (name: string) => (norm(name) ? c.looks.find((l) => norm(l.name) === norm(name)) : undefined);
+    const look = find(n.look);
+    if (look) looks[c.id] = look.id;
+    const from = find(n.from);
+    if (norm(n.from) && (look || from)) {
+      if (from && from !== look) lookFrom[c.id] = from.id;
+      else if (!from && look) lookFrom[c.id] = "base";
+    }
+  }
+  return { looks, lookFrom };
+}
+
 /** `series`: the episode's series (names to ids, the frame's shape) — needed by ep_shots only. */
 export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, input: PlanInputT = {}, series?: SeriesData): EpisodeData {
   if (kind === "ep_review") {
@@ -442,7 +472,7 @@ export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, 
     }));
   }
   if (kind === "ep_shots") {
-    const o = PLAN_OUT.ep_shots.parse(output);
+    const o = PLAN_OUT.ep_shots.parse(withShotLooks(output));
     const asked = new Set(input.sceneIds ?? d.scenes.map((sc) => sc.id));
     const byNumber = new Map(o.scenes.map((sc) => [sc.scene, sc]));
     const norm = (v: string) => v.replace(/\s+/g, "").toLowerCase();
@@ -489,6 +519,7 @@ export function applyEpisodeJob(d: EpisodeData, kind: PlanJob, output: unknown, 
             seconds: Math.max(0.5, Math.min(60, Math.round((sh.seconds || 3) * 2) / 2)),
             description: clip(sh.description, 800),
             characterIds,
+            ...shotLookIds(sh.looks, characterIds, series),
             assetIds: [...new Set(sh.assets.map((n) => assets.get(norm(n))).filter((v): v is string => Boolean(v)))].slice(0, 12),
             blockIds: [...new Set(sh.blocks.map((n) => sc.blocks[n - 1]?.id).filter((v): v is string => Boolean(v)))].slice(0, 40),
             board,

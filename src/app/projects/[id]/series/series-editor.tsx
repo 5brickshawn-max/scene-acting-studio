@@ -14,6 +14,7 @@ import {
   MAX_EPISODES,
   addAssetPicture,
   addCharacterPicture,
+  addLookPicture,
   setVoiceSample,
   addStyleSample,
   seriesAssetIds,
@@ -47,10 +48,11 @@ type View = Stage | "episodes" | "assets";
 function applyPicture(d: SeriesData, job: JobView): SeriesData {
   const assetId = (job.output as { assetId?: string } | null)?.assetId;
   if (!assetId) return d;
-  const input = (job.input ?? {}) as { characterId?: string; sheet?: boolean; itemId?: string; voiceId?: string };
+  const input = (job.input ?? {}) as { characterId?: string; sheet?: boolean; itemId?: string; voiceId?: string; lookId?: string };
   if (job.kind === "hf_sx_asset" && input.itemId) return addAssetPicture(d, input.itemId, assetId);
   if (job.kind === "hf_sx_voice" && input.characterId) return setVoiceSample(d, input.characterId, assetId, input.voiceId ?? "");
   if (job.kind === "hf_sx_style") return addStyleSample(d, assetId);
+  if (job.kind === "hf_sx_char" && input.characterId && input.lookId) return addLookPicture(d, input.characterId, input.lookId, assetId);
   if (job.kind === "hf_sx_char" && input.characterId) return addCharacterPicture(d, input.characterId, assetId, Boolean(input.sheet));
   return d;
 }

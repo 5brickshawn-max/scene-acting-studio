@@ -13,7 +13,7 @@ export type SeriesSpec =
   /** 스타일 샘플: one key visual in the series' style */
   | { target: "sx_style"; model: string; count?: number }
   /** 캐릭터 그림: the 기준 그림 (one full-body picture), or with `sheet` the turnaround sheet drawn from it */
-  | { target: "sx_character"; model: string; characterId: string; sheet?: boolean; count?: number }
+  | { target: "sx_character"; model: string; characterId: string; sheet?: boolean; count?: number; /** 의상 변형·변신 형태의 시트 */ lookId?: string }
   /** 애셋 그림: a place, a prop or a costume */
   | { target: "sx_asset"; model: string; itemId: string; count?: number }
   /** 목소리 샘플: the character's picked voice speaking the trial line */
@@ -96,6 +96,59 @@ export function characterPrompt(d: SeriesData, characterId: string, sheet: boole
     `Plain light-grey background, even soft light, nothing else in the picture, no props other than what the character always carries. A single figure, not a sheet with several views. ${NO_TEXT}`,
   ];
   return { prompt: lines.filter(Boolean).join("\n"), references: [...(sample ? [sample] : []), ...refs], aspect: "3:4", name };
+}
+
+/**
+ * 의상 변형·변신 형태의 시트: the character in another outfit, or as another body. Drawn from the 기준 그림 so the
+ * look stays this character's (an outfit keeps the face; a form keeps the colours and the features that say who it is).
+ */
+export function lookPrompt(d: SeriesData, characterId: string, lookId: string): { prompt: string; references: string[]; aspect: string; name: string } {
+  const c = d.characters.find((x) => x.id === characterId);
+  const look = c?.looks.find((l) => l.id === lookId);
+  if (!c || !look) throw new Error("이 모습을 찾을 수 없습니다(지워졌을 수 있습니다).");
+  const form = look.kind === "form";
+  const name = `${c.name.trim() || "이 캐릭터"} · ${look.name.trim() || (form ? "변신 형태" : "의상 변형")}`;
+  if (!look.description.trim() && !look.refAssetIds.length) throw new Error(`${name}: ${form ? "형태" : "의상"} 설명을 적거나 참고 그림을 올린 뒤 생성하세요.`);
+  const base = c.imageAssetId || c.sheetAssetId;
+  if (!base && !look.refAssetIds.length) throw new Error(`${name}: 먼저 이 캐릭터의 기준 그림을 정하세요. 같은 캐릭터로 보이도록 기준 그림에서 그립니다.`);
+  const st = d.style;
+  const style = one(st.prompt) || one(st.description);
+  const sample = st.sampleAssetId;
+  const who = `${one(c.name) || "the character"}${c.intro.trim() ? ` — ${one(c.intro)}` : ""}`;
+  const references = [...(base ? [base] : []), ...(sample ? [sample] : []), ...look.refAssetIds];
+  let n = 1;
+  const refLines: string[] = [];
+  if (base)
+    refLines.push(
+      form
+        ? `Image reference ${n++}: the character's own design, before the transformation. The form must read at a glance as this same character transformed: keep the colour palette, the eyes and the way the face is drawn, and the marks that identify the character (patterns, tufts, accessories), carried onto the new body.`
+        : `Image reference ${n++}: the approved design of this character. Draw the SAME character — identical face, body proportions and colours${/머리|헤어|hair/i.test(look.description) ? "" : ", identical hair"}. Only what the outfit description names changes.`,
+    );
+  if (sample) refLines.push(`Image reference ${n++}: the series' style sample. Match its drawing style (line, colour, shading); do not copy its scene.`);
+  if (look.refAssetIds.length)
+    refLines.push(`${range(n, look.refAssetIds.length)}: the team's design references for this ${form ? "form" : "outfit"}. Keep the shapes, colours and details they show${sample ? ", redrawn in the series style" : ""}; where they disagree with the text, the pictures win.`);
+  const what = `${one(look.name)}${look.description.trim() ? ` — ${one(look.description)}` : ""}`;
+  const lines = form
+    ? [
+        "Model sheet of a character's transformed form, for an animated series, on one plain white sheet, 16:9.",
+        `Character: ${who}. In this form the character has turned into: ${what}`,
+        ...refLines,
+        "Top row: turnaround of the whole form — front view, three-quarter view, side view, back view. Same size in all four, the SAME form in every view.",
+        "Bottom row: four close-ups of the form showing how it emotes — neutral, happy, angry, surprised (if the form has a face, the character's own eyes and mouth).",
+        style ? `Art style: ${style}` : "",
+        `Even flat lighting, no background, no cast shadows on the sheet, nothing else on the sheet. ${NO_TEXT} No labels.`,
+      ]
+    : [
+        "Character model sheet for an animated series, on one plain white sheet, 16:9: the character in another outfit.",
+        `Character: ${who}.${c.appearance.trim() ? ` Appearance: ${one(c.appearance)}` : ""}`,
+        `Outfit of this sheet: ${what}`,
+        ...refLines,
+        "Top row: full-body turnaround in this outfit, standing straight, arms slightly away from the body — front view, three-quarter view, side view, back view. Same height in all four.",
+        "Bottom row: four head-and-shoulders close-ups in this outfit with clear expressions — neutral, happy, angry, surprised.",
+        style ? `Art style: ${style}` : "",
+        `Even flat lighting, no background, no cast shadows on the sheet, no props other than what belongs to the outfit. ${NO_TEXT} No labels.`,
+      ];
+  return { prompt: lines.filter(Boolean).join("\n"), references, aspect: "16:9", name };
 }
 
 export function assetPrompt(d: SeriesData, itemId: string): { prompt: string; references: string[]; aspect: string; name: string } {
@@ -187,14 +240,15 @@ export function seriesPlan(spec: SeriesSpec, d: SeriesData): Plan {
   if (!isImageModel(spec.model)) throw new Error("지원하지 않는 이미지 모델입니다.");
   const m = IMAGE_MODELS[spec.model];
   const count = Math.max(1, Math.min(4, Math.round(spec.count ?? 1)));
-  const sheet = spec.target === "sx_character" && Boolean(spec.sheet);
-  const h = spec.target === "sx_style" ? { ...styleSamplePrompt(d), name: "" } : spec.target === "sx_asset" ? assetPrompt(d, spec.itemId) : characterPrompt(d, spec.characterId, sheet);
-  const label = spec.target === "sx_style" ? `스타일 샘플 · ${m.label}` : spec.target === "sx_asset" ? `${h.name} 애셋 그림 · ${m.label}` : `${h.name} ${sheet ? "캐릭터 시트" : "기준 그림"} · ${m.label}`;
+  const lookId = spec.target === "sx_character" ? spec.lookId ?? "" : "";
+  const sheet = spec.target === "sx_character" && (Boolean(spec.sheet) || Boolean(lookId));
+  const h = spec.target === "sx_style" ? { ...styleSamplePrompt(d), name: "" } : spec.target === "sx_asset" ? assetPrompt(d, spec.itemId) : lookId ? lookPrompt(d, spec.characterId, lookId) : characterPrompt(d, spec.characterId, sheet);
+  const label = spec.target === "sx_style" ? `스타일 샘플 · ${m.label}` : spec.target === "sx_asset" ? `${h.name} 애셋 그림 · ${m.label}` : lookId ? `${h.name} 시트 · ${m.label}` : `${h.name} ${sheet ? "캐릭터 시트" : "기준 그림"} · ${m.label}`;
   const item = {
     params: { ...m.params, prompt: h.prompt, aspect_ratio: h.aspect },
     medias: h.references.map((assetId) => ({ assetId, role: "image_references" })),
     label,
-    meta: { model: spec.model, aspect: h.aspect, ...(spec.target === "sx_character" ? { characterId: spec.characterId, sheet } : {}), ...(spec.target === "sx_asset" ? { itemId: spec.itemId } : {}) },
+    meta: { model: spec.model, aspect: h.aspect, ...(spec.target === "sx_character" ? { characterId: spec.characterId, sheet, ...(lookId ? { lookId } : {}) } : {}), ...(spec.target === "sx_asset" ? { itemId: spec.itemId } : {}) },
   };
   return {
     kind: spec.target === "sx_style" ? "hf_sx_style" : spec.target === "sx_asset" ? "hf_sx_asset" : "hf_sx_char",

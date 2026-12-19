@@ -8,6 +8,9 @@ import { useEffect, useMemo, useState } from "react";
 import {
   FORMAT_ASPECT,
   ShotSchema,
+  LOOK_KIND_LABEL,
+  setShotLook,
+  type Look,
   MAX_SHOTS,
   episodeShotCount,
   episodeShotSeconds,
@@ -116,6 +119,7 @@ export function ShotsStage({ doc, series, chain, setChain }: { doc: EpDoc; serie
   const d = doc.data;
   const [conti, setConti] = useState(true);
   const [open, setOpen] = useState<{ sceneId: string; shotId: string } | null>(null);
+  const looks = useMemo(() => new Map(series.characters.filter((c) => c.looks.length).map((c) => [c.id, c.looks])), [series.characters]);
   const cast = useMemo<CastEntry[]>(() => series.characters.filter((c) => c.name.trim()).map((c) => ({ id: c.id, name: c.name.trim(), text: `${c.intro} ${c.appearance}` })), [series.characters]);
   const props = useMemo(() => series.assets.filter((a) => a.kind !== "location"), [series.assets]);
   const aspect = aspectOf(FORMAT_ASPECT[series.format]);
@@ -171,6 +175,7 @@ export function ShotsStage({ doc, series, chain, setChain }: { doc: EpDoc; serie
             index={i}
             conti={conti}
             cast={cast}
+            looks={looks}
             assets={props.map((a) => ({ id: a.id, name: a.name }))}
             dummies={d.dummies}
             aspect={aspect}
@@ -219,6 +224,8 @@ function SceneShots(p: {
   index: number;
   conti: boolean;
   cast: CastEntry[];
+  /** 모습: the outfits and forms of the characters that have any (character id → looks) */
+  looks: Map<string, Look[]>;
   assets: { id: string; name: string }[];
   dummies: Dummies;
   aspect: number;
@@ -335,6 +342,43 @@ function SceneShots(p: {
                     </select>
                   )}
                 </div>
+                {cast
+                  .filter((c) => sh.characterIds.includes(c.id) && p.looks.has(c.id))
+                  .map((c) => {
+                    const all = p.looks.get(c.id)!;
+                    const now = all.some((l) => l.id === sh.looks[c.id]) ? sh.looks[c.id] : "";
+                    const from = sh.lookFrom[c.id] === "base" || all.some((l) => l.id === sh.lookFrom[c.id]) ? sh.lookFrom[c.id] : "";
+                    const word = (l: Look) => `${l.name.trim() || "(이름 없음)"} · ${LOOK_KIND_LABEL[l.kind]}`;
+                    return (
+                      <div key={c.id} className="flex flex-wrap items-center gap-1.5 text-[13px]">
+                        <span className="font-semibold">{c.name} 모습</span>
+                        <select className="select w-auto !min-h-[28px] !py-0 text-[13px]" value={now} disabled={!canEdit} aria-label={`${c.name}의 모습`} title="바꾸면 이 씬의 뒤 쇼트도 다음에 바뀌는 곳 앞까지 따라 바뀝니다" onChange={(e) => p.setShots((s) => setShotLook(s, sh.id, c.id, e.target.value))}>
+                          <option value="">기본</option>
+                          {all.map((l) => (
+                            <option key={l.id} value={l.id}>{word(l)}</option>
+                          ))}
+                        </select>
+                        <select
+                          className="select w-auto !min-h-[28px] !py-0 text-[13px]"
+                          value={from}
+                          disabled={!canEdit}
+                          aria-label={`${c.name}: 이 쇼트 화면에서 모습이 바뀜`}
+                          onChange={(e) => {
+                            const lookFrom = { ...sh.lookFrom };
+                            if (e.target.value) lookFrom[c.id] = e.target.value;
+                            else delete lookFrom[c.id];
+                            p.patchShot(sh.id, { lookFrom });
+                          }}
+                        >
+                          <option value="">화면에서 바뀌지 않음</option>
+                          {now !== "" && <option value="base">기본에서 → 화면에서 바뀜</option>}
+                          {all.filter((l) => l.id !== now).map((l) => (
+                            <option key={l.id} value={l.id}>{word(l)}에서 → 화면에서 바뀜</option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
                 {lines.length > 0 && (
                   <p className="text-[13px] text-muted">
                     {lines.map((b) => (
@@ -353,7 +397,7 @@ function SceneShots(p: {
         })}
       </ol>
       {canEdit && sc.blocks.length > 0 && sc.shots.length < MAX_SHOTS && (
-        <button className="btn btn-sm" onClick={() => p.setShots((s) => [...s, ShotSchema.parse({ id: newId(), characterIds: s.at(-1)?.characterIds ?? [] })])}>
+        <button className="btn btn-sm" onClick={() => p.setShots((s) => [...s, ShotSchema.parse({ id: newId(), characterIds: s.at(-1)?.characterIds ?? [], looks: s.at(-1)?.looks ?? {} })])}>
           + 쇼트 더하기
         </button>
       )}

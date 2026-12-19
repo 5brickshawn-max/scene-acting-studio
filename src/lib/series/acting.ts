@@ -9,7 +9,7 @@
  *
  * A sequence is a run of consecutive shots of one scene sent to the video model as one clip (hard cuts inside).
  */
-import { FORMAT_ASPECT, SEQ_MAX_SECONDS, SEQ_MAX_SHOTS, blockSeconds, type Character, type EpisodeData, type Scene, type SeriesData, type Shot } from "./model";
+import { FORMAT_ASPECT, LOOK_KIND_LABEL, SEQ_MAX_SECONDS, SEQ_MAX_SHOTS, blockSeconds, shotLooks, type Character, type EpisodeData, type Look, type Scene, type SeriesData, type Shot } from "./model";
 export { SEQ_MAX_SECONDS, SEQ_MAX_SHOTS };
 import { ANGLE_EN, MOVE_EN, SIZE_EN, aspectOf, layoutLine, type CastEntry } from "./board";
 
@@ -129,7 +129,15 @@ export const PROMPT_PER_SHOT = 700;
 
 // ───────────────────────── assembling a sequence's prompt ─────────────────────────
 
-export type PromptRef = { n: number; kind: "key" | "character" | "location" | "prop" | "costume"; name: string; assetId: string };
+export type PromptRef = {
+  n: number;
+  kind: "key" | "character" | "location" | "prop" | "costume";
+  name: string;
+  assetId: string;
+  /** a character's sheet: whose, and of which look (null: the base design) */
+  characterId?: string;
+  look?: Look | null;
+};
 export type VoiceRef = { n: number; name: string; assetId: string };
 export type SequencePrompt = {
   /** voice samples sent as audio references, in the order the prompt names them */
@@ -151,6 +159,45 @@ const sentence = (t: string) => {
 const lensWord = (mm: number) => (mm <= 24 ? "wide lens" : mm >= 70 ? "telephoto lens" : mm >= 45 ? "portrait lens" : "normal lens");
 const t1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 const LANG_EN: Record<string, string> = { 한국어: "Korean", 영어: "English", 일본어: "Japanese", 중국어: "Chinese", 스페인어: "Spanish", 프랑스어: "French" };
+
+// ───────────────────────── 모습: outfits and forms ─────────────────────────
+
+const lookLabel = (l: Look | null) => (l === null ? "the base design" : `the ${l.kind === "form" ? "form" : "outfit"} "${l.name.trim() || (l.kind === "form" ? "transformed" : "changed")}"`);
+const lookRefName = (name: string, l: Look | null | undefined) => (l ? `${name} — ${l.name.trim() || LOOK_KIND_LABEL[l.kind]}` : name);
+/** Who appears in a shot (framed, or acting in it). */
+const inShot = (sh: Shot, id: string) => sh.characterIds.includes(id) || sh.acting.cast.some((a) => a.characterId === id);
+/** The looks of one character a run of shots shows, in the order they appear (null: the base design). */
+function looksShown(c: Character, shots: Shot[]): (Look | null)[] {
+  const out: (Look | null)[] = [];
+  for (const sh of shots) {
+    if (!inShot(sh, c.id)) continue;
+    const { look, from } = shotLooks(c, sh);
+    for (const l of [from, look]) if (l !== undefined && !out.includes(l)) out.push(l);
+  }
+  return out.length ? out : [null];
+}
+/** The reference line of a sheet of a character who shows more than the base design (`frame`: for one picture, not a list of shots). */
+function variedRefLine(r: PromptRef, name: string, frame = false): string {
+  const tail = `the sheet's layout and blank background are not part of the ${frame ? "picture" : "scene"}.`;
+  const l = r.look ?? null;
+  if (l === null)
+    return `- Image ${r.n}: ${name}, character design sheet — the base design. ${name}'s face, proportions and hair come from this sheet whatever ${name} wears; ${frame ? "the costume too, unless another outfit is named below" : 'in the shots that say "base design", the costume too'}. T${tail.slice(1)}`;
+  if (l.kind === "outfit") return `- Image ${r.n}: ${name} in ${lookLabel(l)}, design sheet: the same character in other clothes. ${frame ? "Draw this face, hair and this outfit exactly" : `Keep this face, hair and this outfit exactly in the shots that say ${name} wears it`}; ${tail}`;
+  return `- Image ${r.n}: ${name} transformed into ${lookLabel(l)}, design sheet of that form. ${frame ? "In this frame" : `In the shots that say ${name} is in this form,`} ${name} looks exactly like this — body shape, colours, face; ${tail}`;
+}
+
+/** What a shot's list says about the look of one character ("" when the character only ever shows the base design). */
+function lookLine(c: Character, sh: Shot, refs: PromptRef[], withImages: boolean): string {
+  const name = c.name.trim();
+  const { look, from } = shotLooks(c, sh);
+  const img = (l: Look | null) => {
+    const r = withImages ? refs.find((x) => x.kind === "character" && x.characterId === c.id && (x.look ?? null) === l) : undefined;
+    // a look without a sheet goes by its description
+    return r ? ` (Image ${r.n})` : l?.description.trim() ? ` (${l.description.replace(/\s+/g, " ").trim().replace(/[.]+$/, "")})` : "";
+  };
+  if (from !== undefined) return `${name} begins in ${lookLabel(from)}${img(from)} and changes on screen into ${lookLabel(look)}${img(look)}: the change happens inside this shot, in one continuous motion, and ${name} ends the shot fully in ${lookLabel(look)}.`;
+  return look === null ? `${name} is in ${lookLabel(null)}${img(null)}.` : look.kind === "form" ? `${name} is in ${lookLabel(look)}${img(look)}.` : `${name} wears ${lookLabel(look)}${img(look)}.`;
+}
 
 /** The place's picture: the 장소 asset named like the scene's place. */
 export function locationOf(series: SeriesData, sc: Scene) {
@@ -181,15 +228,33 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
       if (c && c.name.trim() && !people.includes(c)) people.push(c);
     }
   const refs: PromptRef[] = [];
-  const add = (kind: PromptRef["kind"], name: string, assetId: string) => refs.push({ n: refs.length + 1, kind, name, assetId });
+  const add = (kind: PromptRef["kind"], name: string, assetId: string, of?: { characterId: string; look: Look | null }) => refs.push({ n: refs.length + 1, kind, name, assetId, ...of });
   // 키프레임: the picture the video opens on goes first
   const keyId = opts.key ? sc.clips[seq.id]?.key : "";
   if (keyId) add("key", "첫 프레임", keyId);
+  // 모습: a character who shows another look than the base design gets one sheet per look, and every shot names the look
+  const varied = new Set<string>();
   for (const c of people) {
+    const shown = looksShown(c, seq.shots);
+    if (shown.length > 1 || shown[0] !== null) varied.add(c.id);
+    // an outfit without its own sheet is drawn from the base design and its description
+    const needBase = shown.includes(null) || shown.some((l) => l && l.kind === "outfit" && !l.sheetAssetId);
     const pic = c.sheetAssetId || c.imageAssetId;
-    if (pic) add("character", c.name.trim(), pic);
-    else warnings.push(`${c.name}: 캐릭터 시트나 기준 그림이 없습니다(작품의 캐릭터 단계에서 만드세요). 글만으로는 얼굴이 쇼트마다 달라집니다.`);
+    if (needBase) {
+      if (pic) add("character", c.name.trim(), pic, { characterId: c.id, look: null });
+      else warnings.push(`${c.name}: 캐릭터 시트나 기준 그림이 없습니다(작품의 캐릭터 단계에서 만드세요). 글만으로는 얼굴이 쇼트마다 달라집니다.`);
+    }
+    for (const l of shown) {
+      if (!l) continue;
+      if (l.sheetAssetId) add("character", lookRefName(c.name.trim(), l), l.sheetAssetId, { characterId: c.id, look: l });
+      else warnings.push(`${c.name} · ${l.name || LOOK_KIND_LABEL[l.kind]}: 이 ${l.kind === "form" ? "변신 형태" : "의상 변형"}의 시트가 없습니다(캐릭터 단계에서 만드세요). 설명 글만으로 보내서 쇼트마다 모습이 달라질 수 있습니다.`);
+    }
   }
+  for (const sh of seq.shots)
+    for (const c of people) {
+      const gone = [sh.looks[c.id], sh.lookFrom[c.id]].filter((id) => id && id !== "base" && !c.looks.some((l) => l.id === id));
+      if (gone.length && inShot(sh, c.id) && !warnings.some((w) => w.startsWith(`${c.name}: 쇼트에 고른`))) warnings.push(`${c.name}: 쇼트에 고른 모습이 캐릭터 설정에서 지워졌습니다. 기본 모습으로 보냅니다(쇼트 분할에서 다시 고르세요).`);
+    }
   const loc = locationOf(series, sc);
   if (loc?.imageAssetId) add("location", loc.name.trim(), loc.imageAssetId);
   else warnings.push(`장소 ‘${sc.place || "미정"}’의 그림이 없습니다(작품의 애셋에서 같은 이름의 장소를 만들고 그림을 그리세요).`);
@@ -201,6 +266,8 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const refLine = (r: PromptRef) =>
     r.kind === "key"
       ? `- Image ${r.n}: the first frame of the video. Open on exactly this picture — its framing, poses, costumes and light — then the action begins.`
+      : r.kind === "character" && r.characterId && varied.has(r.characterId)
+      ? variedRefLine(r, byId.get(r.characterId)?.name.trim() ?? r.name)
       : r.kind === "character"
       ? `- Image ${r.n}: ${r.name}, character design sheet. Keep this face, proportions, hair and costume exactly, in every shot; the sheet's layout and blank background are not part of the scene.`
       : r.kind === "location"
@@ -222,7 +289,9 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const language = series.world.language.trim() || "한국어";
   const head = `${aspectText} animated sequence, ${seq.shots.length} ${seq.shots.length === 1 ? "shot" : "shots"}, ${t1(total)} seconds in all. ${
     seq.shots.length > 1 ? "Hard cut exactly at each listed time; cuts are the only transitions. " : "One continuous shot, no cuts. "
-  }The characters, their costumes and the place stay the same from shot to shot.`;
+  }${varied.size ? "The place stays the same from shot to shot. Each character appears in the look their shot names (base design, outfit or form) and keeps it until a shot names another." : "The characters, their costumes and the place stay the same from shot to shot."}`;
+  // a model that takes the first frame as its only picture gets no reference list
+  const startOnly = Boolean(keyId) && opts.key === "start";
 
   let at = 0;
   const usedChange = new Set<"slow" | "snap">();
@@ -236,6 +305,7 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     lines.push(`[${t1(from)}–${t1(at)}s] Shot ${k + 1}: ${SIZE_EN[sh.size]}, ${ANGLE_EN[sh.angle]}, ${MOVE_EN[sh.move]}, ${lensWord(sh.lens)}. ${sentence(a.en.trim() || sh.description.trim())}`);
     const inFrame = sh.characterIds.map((id) => byId.get(id)?.name.trim()).filter(Boolean);
     lines.push(inFrame.length ? `In frame: ${inFrame.join(", ")}${people.length > inFrame.length ? " (only)" : ""}.` : "Nobody in frame.");
+    for (const c of people) if (varied.has(c.id) && inShot(sh, c.id)) lines.push(lookLine(c, sh, refs, !startOnly));
     if (k > 0 && !sh.seqBreak) lines.push("Same place and moment as the shot before, another angle; poses, hands and props carry over the cut.");
     if (sh.board) {
       const layout = layoutLine(sh.board, cast, ep.dummies, aspect);
@@ -264,8 +334,6 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   if (!designed) warnings.push("연기 설계가 없는 쇼트가 있습니다. 쇼트 설명만으로 보냅니다.");
   if (total > SEQ_MAX_SECONDS + 0.001) warnings.push(`시퀀스가 ${t1(total)}초입니다. 한 번에 만드는 길이(${SEQ_MAX_SECONDS}초)를 넘으니 쇼트를 나누거나 길이를 줄이세요.`);
 
-  // a model that takes the first frame as its only picture gets no reference list
-  const startOnly = Boolean(keyId) && opts.key === "start";
   const hasSpeech = seq.shots.some((sh) => shotLines(sc, sh).length);
   const blocks = [
     head,
@@ -301,8 +369,30 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
  */
 export function keyframePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, seq: Sequence, opts: { layout?: boolean } = {}): { prompt: string; refs: PromptRef[]; aspect: string; warnings: string[] } {
   const base = sequencePrompt(series, ep, sc, seq);
-  const refs = base.refs;
   const sh = seq.shots[0];
+  // 모습: the first frame shows each character as the first shot begins — the other looks of the sequence stay out
+  const firstLook = (c: Character) => {
+    const { look, from } = shotLooks(c, sh);
+    return from !== undefined ? from : look;
+  };
+  const people = new Map(series.characters.map((c) => [c.id, c]));
+  const variedIds = new Set(
+    series.characters
+      .filter((c) => {
+        const shown = looksShown(c, seq.shots);
+        return shown.length > 1 || shown[0] !== null;
+      })
+      .map((c) => c.id),
+  );
+  const refs = base.refs
+    .filter((r) => {
+      const c = r.kind === "character" && r.characterId ? people.get(r.characterId) : undefined;
+      if (!c || !variedIds.has(c.id) || !inShot(sh, c.id)) return true;
+      const l = firstLook(c);
+      // an outfit without a sheet is drawn from the base sheet
+      return (r.look ?? null) === l || ((r.look ?? null) === null && l !== null && l.kind === "outfit" && !l.sheetAssetId);
+    })
+    .map((r, i) => ({ ...r, n: i + 1 }));
   const aspectText = FORMAT_ASPECT[series.format];
   const byId = new Map(series.characters.map((c) => [c.id, c]));
   const meta = sc.seqs[seq.id];
@@ -310,7 +400,9 @@ export function keyframePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
   const cast: CastEntry[] = series.characters.map((c) => ({ id: c.id, name: c.name.trim() }));
   const layout = sh.board ? layoutLine(sh.board, cast, ep.dummies, aspectOf(aspectText)) : "";
   const refLine = (r: PromptRef) =>
-    r.kind === "character"
+    r.kind === "character" && r.characterId && variedIds.has(r.characterId)
+      ? variedRefLine(r, people.get(r.characterId)?.name.trim() ?? r.name, true)
+      : r.kind === "character"
       ? `- Image ${r.n}: ${r.name}, character design sheet. Draw this same character — face, hair, proportions, costume. The sheet's layout and blank background are not part of the picture.`
       : r.kind === "location"
         ? `- Image ${r.n}: the place (${r.name}). Same architecture, colours and light, seen from this shot's camera.`
@@ -335,6 +427,7 @@ export function keyframePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     `SHOT: ${SIZE_EN[sh.size]}, ${ANGLE_EN[sh.angle]}, ${lensWord(sh.lens)}. ${sentence(sh.acting.en.trim() || sh.description.trim())}`,
     names.length ? `In frame: ${names.join(", ")}${refs.filter((r) => r.kind === "character").length > names.length ? " (nobody else)" : ""}.` : "Nobody in frame.",
     layout ? `Layout: ${layout}` : "",
+    ...series.characters.filter((c) => variedIds.has(c.id) && inShot(sh, c.id)).map((c) => lookLine(c, { ...sh, looks: { ...sh.looks, [c.id]: firstLook(c)?.id ?? "" }, lookFrom: {} }, refs, true)),
     meta?.start.trim() ? `THE MOMENT: ${sentence(meta.start)} The action has not begun yet.` : "THE MOMENT: the instant before the action of the shot begins; everyone in their starting pose.",
     ...poses,
     series.style.prompt.trim() ? `STYLE: ${sentence(series.style.prompt)}` : "",

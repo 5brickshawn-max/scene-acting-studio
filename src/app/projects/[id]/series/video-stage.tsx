@@ -35,7 +35,7 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
   // every clip the document points at, and the pictures the prompts go with
   const ids = useMemo(() => {
     const clips = d.scenes.flatMap((sc) => Object.values(sc.clips).flatMap((c) => [...c.takes.map((t) => t.assetId), ...c.keys]));
-    const pics = [...series.characters.flatMap((c) => [c.sheetAssetId || c.imageAssetId]), ...series.assets.map((a) => a.imageAssetId)].filter(Boolean);
+    const pics = [...series.characters.flatMap((c) => [c.sheetAssetId || c.imageAssetId, ...c.looks.map((l) => l.sheetAssetId)]), ...series.assets.map((a) => a.imageAssetId)].filter(Boolean);
     return [...new Set([...clips, ...pics])];
   }, [d, series]);
   useMissingAssets(ids);
