@@ -342,6 +342,7 @@ function ScriptStage({ doc, cast, chain, setChain, title }: { doc: EpDoc; cast: 
         <button
           className="btn"
           disabled={empty === d.scenes.length}
+          title={empty === d.scenes.length ? "아직 쓴 대본이 없습니다. 대본을 쓴 뒤에 내려받을 수 있습니다." : undefined}
           onClick={() => {
             const url = URL.createObjectURL(new Blob([scriptText(title, d)], { type: "text/plain;charset=utf-8" }));
             const a = document.createElement("a");
@@ -356,6 +357,7 @@ function ScriptStage({ doc, cast, chain, setChain, title }: { doc: EpDoc; cast: 
         <span className="text-sm text-muted">
           예상 길이 {fmtSeconds(episodeScriptSeconds(d))} · 씬 길이 합 {fmtSeconds(episodePlannedSeconds(d))}
         </span>
+        {empty === d.scenes.length && d.scenes.length > 0 && <span className="text-sm text-muted basis-full">아직 쓴 대본이 없어 내려받을 것이 없습니다. ‘빈 씬 {empty}개 대본 쓰기’로 대본을 쓰면 내려받기가 켜집니다(씬 구성은 씬 카드일 뿐 대본이 아닙니다).</span>}
       </div>
       {(chain || writing) && (
         <p className="notice notice-info" aria-live="polite">
