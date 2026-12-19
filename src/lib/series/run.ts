@@ -24,7 +24,7 @@ import {
 import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
 import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencePrompt, sequencesOf, shotLines, speechSeconds } from "./acting";
 import { SIZE_LABEL } from "./board";
-import { changedLines, correctionRequest, type ScriptOut } from "./verbatim";
+import { changedLines, correctionRequest, sceneHeadings, scenesCorrection, type SceneHeading, type ScriptOut } from "./verbatim";
 import { ANGLE_LABEL, MOVE_LABEL } from "./board";
 
 export const SERIES_SYSTEM = `당신은 시리즈 애니메이션 스튜디오의 수석 작가이자 스토리 에디터입니다. 팀과 함께 아이디어 → 로그라인 → 세계관·배경 → 시놉시스·회차 구성 → 캐릭터 → 회차별 씬 구성 → 대본 → 쇼트 분할 → 연기 설계 순서로 작품을 개발합니다. 완성된 쇼트와 연기는 AI 영상 생성으로 넘어가 애니메이션이 됩니다.
@@ -339,6 +339,8 @@ export async function runPlanJob(jobId: string) {
     let pictures: Awaited<ReturnType<typeof imageBlocks>> = [];
     /** the script the team gave (the manuscript, or a long episode brief): a written script is held to it */
     let givenScript = "";
+    /** the scene headings of that script: the scenes made are held to their number */
+    let heads: SceneHeading[] = [];
     if (what === "series") {
       const read = readSeries(ver?.data);
       if (read.recovered || kind.startsWith("ep_")) throw new Error("저장된 내용을 읽지 못했습니다. ‘버전 기록’에서 이전 버전으로 되돌린 뒤 다시 시도하세요.");
@@ -368,6 +370,8 @@ export async function runPlanJob(jobId: string) {
         if (pictures.length < r.items.length * 2) throw new Error("테이크의 장면이나 참고 그림을 읽지 못했습니다. 다시 시도하세요.");
       } else text = episodeRequest(kind, read.data, at >= 0 ? at + 1 : read.data.number, series.data, src, job.input ?? {});
       if (kind === "ep_script" && !job.input?.fresh) givenScript = src.trim() || (read.data.brief.trim().length > 400 ? read.data.brief : "");
+      // 씬 구성: the scenes of the given script, when it is this episode's alone (an old plan of several episodes shares one manuscript)
+      if (kind === "ep_scenes") heads = sceneHeadings(src.trim() ? (series.data.episodeCount === 1 ? src : "") : read.data.brief.trim().length > 400 ? read.data.brief : "");
     } else throw new Error("이 작업은 시리즈 작품에서만 쓸 수 있습니다.");
 
     // the scenario comes first and is the same for every job of the series: cached, so the next stage reads it cheaply
@@ -387,6 +391,25 @@ export async function runPlanJob(jobId: string) {
         const left = changedLines(givenScript, again.output as ScriptOut);
         console.info(`[ai] ep_script: ${off.length} lines differed from the given script, ${left.length} after the correction`);
         if (left.length < off.length) result = again;
+      } catch (e) {
+        console.error(aiErrorLog(job.kind, e)); // the first answer stands
+      }
+    }
+    // 씬 구성: as many scenes as the given script has — a different number goes back once
+    const made = () => (result.output as { scenes: unknown[] }).scenes.length;
+    if (heads.length && made() !== heads.length && deadline - Date.now() > 120_000) {
+      try {
+        const first = made();
+        const again = await callClaude(
+          PLAN_OUT[kind],
+          SERIES_SYSTEM,
+          [{ role: "user", content }, { role: "assistant", content: JSON.stringify(result.output) }, { role: "user", content: scenesCorrection(heads, first) }],
+          "medium",
+          deadline,
+        );
+        const now = (again.output as { scenes: unknown[] }).scenes.length;
+        console.info(`[ai] ep_scenes: the given script has ${heads.length} scenes; ${first} were made, ${now} after the correction`);
+        if (Math.abs(now - heads.length) < Math.abs(first - heads.length)) result = again;
       } catch (e) {
         console.error(aiErrorLog(job.kind, e)); // the first answer stands
       }

@@ -35,3 +35,24 @@ describe("대본 쓰기 / 대본 옮기기", () => {
     expect(PlanInput.parse({ sceneIds: ["a"] }).fresh).toBeUndefined();
   });
 });
+
+import { sceneHeadings, scenesCorrection } from "@/lib/series/verbatim";
+describe("씬 구성: the scenes of the given script", () => {
+  it("reads the numbered headings in the forms scripts use", () => {
+    expect(sceneHeadings(given + "\nS#2. 숲 - 밤\n몰리가 나타난다.").map((h) => h.number)).toEqual([1, 2]);
+    expect(sceneHeadings("씬 1. 거실 / 낮\n엄마: 밥 먹자.\n씬 2. 마당 / 밤\n개가 짖는다.\n씬3 옥상").map((h) => h.text)).toEqual(["씬 1. 거실 / 낮", "씬 2. 마당 / 밤", "씬3 옥상"]);
+    expect(sceneHeadings("## Scene 1 - Kitchen\nhi\n**#2 Garden**\nbye")).toHaveLength(2);
+    expect(sceneHeadings("INT. 거실 - 낮\n대사\nEXT. 마당 - 밤\n대사\nINT./EXT. 차 안 - 밤")).toHaveLength(3);
+  });
+  it("a treatment has none, and a text of several episodes is not counted", () => {
+    expect(sceneHeadings("하나는 캠핑장에서 토끼를 본다.\n신 3명이 내려온다.\n#해시태그")).toEqual([]);
+    expect(sceneHeadings("S#1 집\nS#2 숲\nS#1 학교\nS#2 운동장")).toEqual([]);
+    expect(sceneHeadings("S#1 집")).toEqual([]);
+  });
+  it("the correction lists the headings", () => {
+    const heads = sceneHeadings("S#1 집\nS#2 숲\nS#3 강");
+    const t = scenesCorrection(heads, 2);
+    expect(t).toContain("씬이 3개");
+    expect(t).toContain("3. S#3 강");
+  });
+});

@@ -30,3 +30,33 @@ export const correctionRequest = (off: { scene: number; character: string; text:
     .slice(0, 60)
     .map((l) => `- S#${l.scene} ${l.character}: ${l.text}`)
     .join("\n")}\n\n대본 전체를 다시 내세요. 위 대사마다 원문에서 그 자리의 대사를 찾아 한 글자도 다르지 않게 옮기고(하나의 대사를 둘로 나누었거나 둘을 합쳤다면 원문대로 되돌립니다), 원문에 없는 대사였다면 뺍니다. 나머지 블록은 방금 쓴 그대로 둡니다.`;
+
+// ───────────────────────── 씬 구성: the scenes of the given script ─────────────────────────
+
+export type SceneHeading = { number: number; text: string };
+
+const NUMBERED = /^[\s#*>\[(]*(?:S\s*#|씬\s*#?|신\s*#?|scene\s*#?|sc\.?\s*#?|#)\s*(\d{1,3})(?=$|[\s.:)\]\-—–,/])/i;
+const SLUG = /^[\s*>]*(?:INT\.?\s*\/\s*EXT|EXT\.?\s*\/\s*INT|INT|EXT|I\/E)[.\s]/i;
+
+/**
+ * The scene headings of a script the team gave, in order: "S#3 …", "씬 3 …", "Scene 3 …", "#3 …", or, when no line is
+ * numbered, the "INT. …" / "EXT. …" lines. Empty when the text has no such headings (a treatment), and when the
+ * numbers start over or go back — a text of several episodes, where one episode's scenes cannot be told apart.
+ */
+export function sceneHeadings(given: string): SceneHeading[] {
+  const rows = given.normalize("NFC").split(/\r?\n/);
+  const numbered: SceneHeading[] = [];
+  for (const r of rows) {
+    const m = NUMBERED.exec(r);
+    if (m) numbered.push({ number: Number(m[1]), text: r.trim().replace(/^[#*>\s]+(?=\S)/, "").slice(0, 80) });
+  }
+  if (numbered.length >= 2) return numbered.every((h, i) => i === 0 || h.number > numbered[i - 1].number) ? numbered : [];
+  const slugs = rows.filter((r) => SLUG.test(r)).map((r, i) => ({ number: i + 1, text: r.trim().replace(/^[*>\s]+/, "").slice(0, 80) }));
+  return slugs.length >= 2 ? slugs : [];
+}
+
+/** What is sent back when the scenes made are not as many as the given script has. */
+export const scenesCorrection = (heads: SceneHeading[], made: number) =>
+  `원문에는 씬이 ${heads.length}개 있는데 방금 낸 씬 구성은 ${made}개입니다. 원문의 씬 머리글은 차례로 다음과 같습니다:\n${heads
+    .map((h, i) => `${i + 1}. ${h.text}`)
+    .join("\n")}\n\n씬 구성 전체를 다시 내세요. 위 목록과 같은 수, 같은 순서로 씬을 하나씩 냅니다: 합친 씬은 나누고, 빠뜨린 씬은 넣고, 원문에 없는 씬은 뺍니다. 장소와 시간대는 머리글에 적힌 대로 씁니다.`;

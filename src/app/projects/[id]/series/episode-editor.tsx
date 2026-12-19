@@ -34,6 +34,7 @@ import {
   type SeriesData,
 } from "@/lib/series/model";
 import { applyEpisodeJob, nextActingBatch, nextScriptBatch, nextShotBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
+import { sceneHeadings } from "@/lib/series/verbatim";
 import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
@@ -173,7 +174,7 @@ export function EpisodeEditor(props: {
         )}
         {view === "scenes" && (
           <StageShell {...shell("scenes")} next={{ label: "대본", go: () => go("script") }} help="회차를 씬으로 나눕니다. 씬은 장소나 시간이 바뀌는 곳에서 나뉘고, 씬 카드에는 누가 무엇을 하고 씬이 끝나면 무엇이 달라지는지를 적습니다.">
-            <ScenesStage doc={doc} target={series.episodeSeconds} count={series.episodeCount} hasSource={Boolean(series.source.projectId)} />
+            <ScenesStage doc={doc} target={series.episodeSeconds} count={series.episodeCount} hasSource={Boolean(series.source.projectId)} sourceId={series.source.projectId} />
           </StageShell>
         )}
         {view === "shots" && (
@@ -218,13 +219,23 @@ function move<T>(arr: T[], i: number, by: number): T[] {
 
 // ───────────────────────── 씬 구성 ─────────────────────────
 
-function ScenesStage({ doc, target, count, hasSource }: { doc: EpDoc; target: number; count: number; hasSource: boolean }) {
+function ScenesStage({ doc, target, count, hasSource, sourceId }: { doc: EpDoc; target: number; count: number; hasSource: boolean; sourceId: string }) {
+  // 원고의 씬: the scene headings of the script the team gave, to hold the scenes made here against
+  const [manuscript, setManuscript] = useState("");
+  useEffect(() => {
+    let live = true;
+    if (sourceId && count === 1) void manuscriptText(sourceId).then((t) => live && setManuscript(t), () => {});
+    return () => {
+      live = false;
+    };
+  }, [sourceId, count]);
   const { canEdit } = usePlan();
   const d = doc.data;
   const set = (fn: (x: EpisodeData) => EpisodeData) => doc.edit("scenes", fn);
   const patch = (id: string, p: Partial<Scene>) => set((x) => ({ ...x, scenes: x.scenes.map((sc) => (sc.id === id ? { ...sc, ...p } : sc)) }));
   const planned = episodePlannedSeconds(d);
   const written = d.scenes.some((sc) => sc.blocks.length);
+  const heads = useMemo(() => sceneHeadings(sourceId ? manuscript : d.brief.trim().length > 400 ? d.brief : ""), [sourceId, manuscript, d.brief]);
   return (
     <>
       <div className="card p-4">
@@ -250,6 +261,23 @@ function ScenesStage({ doc, target, count, hasSource }: { doc: EpDoc; target: nu
           씬 길이의 합 <strong>{fmtSeconds(planned)}</strong> / 회차 길이 {fmtSeconds(target)}
         </p>
       )}
+      {d.scenes.length > 0 && heads.length > 0 &&
+        (heads.length === d.scenes.length ? (
+          <p className="notice notice-info">
+            {sourceId ? "원고" : "‘이 회차의 내용’"}의 씬 <strong>{heads.length}개</strong>와 씬 수가 같습니다.
+          </p>
+        ) : (
+          <details className="notice notice-warn">
+            <summary>
+              {sourceId ? "원고" : "‘이 회차의 내용’"}에는 씬이 <strong>{heads.length}개</strong>인데 지금 씬 구성은 <strong>{d.scenes.length}개</strong>입니다. 합쳐졌거나 빠진 씬이 없는지 확인하세요. (원고의 씬 목록 보기)
+            </summary>
+            <ol className="mt-2 list-decimal pl-5 text-sm">
+              {heads.map((h, i) => (
+                <li key={i}>{h.text}</li>
+              ))}
+            </ol>
+          </details>
+        ))}
       <ol className="space-y-3">
         {d.scenes.map((sc, i) => (
           <li key={sc.id} className="card p-4 space-y-3">
