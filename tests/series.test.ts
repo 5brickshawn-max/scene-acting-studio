@@ -384,3 +384,16 @@ describe("시나리오 파일 읽기", () => {
     await expect(fileText("a.hwp", new Uint8Array([1]))).rejects.toThrow("한글(.hwp) 파일은 PDF나 DOCX로");
   });
 });
+
+import { applySeriesJob as applyJob } from "@/lib/series/jobs";
+describe("미술 애셋", () => {
+  it("an art element is listed by the AI and drawn alone, square", () => {
+    let d = applyJob(parseSeries({}), "sx_assets", { items: [{ kind: "art", name: "상상풍선", description: "구름 모양 흰 풍선", character: "" }] });
+    d = { ...d, style: { ...d.style, prompt: "soft 2D" } };
+    expect(d.assets[0].kind).toBe("art");
+    const p = assetPrompt(d, d.assets[0].id);
+    expect(p.aspect).toBe("1:1");
+    expect(p.prompt).toContain("Graphic element");
+    expect(p.prompt).toContain("상상풍선");
+  });
+});

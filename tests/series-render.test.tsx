@@ -141,22 +141,36 @@ describe("series stage screens", () => {
     expect(reviewer).not.toContain("+ 그림 올리기");
   });
 
-  it("assets: the three kinds with their pictures; a character's voice with its sample", () => {
+  it("assets: a tab per kind, cards, and an item's own page; a character's voice with its sample", () => {
     let d = applySeriesJob(work(), "sx_assets", { items: [{ kind: "location", name: "숲속 캠핑장", description: "전나무 공터", character: "" }, { kind: "costume", name: "노란 잠옷", description: "별무늬", character: "하나" }] });
     const blank = render(work(), (doc) => <AssetsPanel doc={doc} />);
     expect(blank).toContain("시놉시스에서 애셋 뽑기");
     expect(blank).toContain("스타일 단계에서 화풍을 먼저 정해야 애셋 그림을 그릴 수 있습니다.");
-    expect(blank).toContain("+ 소품 더하기");
+    expect(blank).toContain("+ 장소 더하기");
+    expect(render(work(), (doc) => <AssetsPanel doc={doc} tab="art" />)).toContain("+ 미술 더하기");
     const pic = (id: string, mime = "image/png") => [id, { id, kind: "sheet", name: id, mime, sizeBytes: 1, width: 10, height: 10, projectId: "p", createdAt: "", url: `https://x/${id}.bin`, previewUrl: `https://x/${id}_p.jpg` }] as const;
     const assets = new Map([pic("a1"), pic("a2"), pic("au1", "audio/mpeg")]) as PlanCtx["assets"];
     d = { ...d, style: { ...d.style, description: "굵은 선" }, episodes: [{ id: "e1", title: "", summary: "", hook: "", projectId: "ep-1" }], assets: d.assets.map((a) => (a.kind === "location" ? { ...a, imageAssetId: "a1", images: ["a2", "a1"] } : a)) };
-    const html = render(d, (doc) => <AssetsPanel doc={doc} />, true, { assets });
-    expect(html).toContain("대본에서 애셋 더 뽑기");
+    // the list: one tab per kind with its count, a card per item (its picture, or an empty box to draw or upload into)
+    const list = render(d, (doc) => <AssetsPanel doc={doc} />, true, { assets });
+    expect(list).toContain("대본에서 애셋 더 뽑기");
+    for (const t of ["장소 1<", "소품 0<", "의상 1<", "미술 0<"]) expect(list).toContain(t);
+    expect(list).toContain("https://x/a1_p.jpg");
+    expect(list).toContain(">AI<");
+    expect(list).toContain("다른 그림 1장");
+    expect(list).not.toContain("노란 잠옷");
+    const costumes = render(d, (doc) => <AssetsPanel doc={doc} tab="costume" />, true, { assets });
+    for (const t of ["노란 잠옷", "비어 있음", "AI로 만들기", "내 이미지 올리기", "또는 이미지를 끌어 놓기"]) expect(costumes).toContain(t);
+    expect(render(d, (doc) => <AssetsPanel doc={doc} tab="costume" />, false, { assets })).not.toContain("내 이미지 올리기");
+    // a card opens the item's own page
+    const html = render(d, (doc) => <AssetsPanel doc={doc} open={d.assets[0].id} />, true, { assets });
+    expect(html).toContain("← 애셋 목록");
     expect(html).toContain("그림 후보 더 그리기");
     expect(html.match(/사용 중/g)).toHaveLength(1);
     expect(html.match(/>이 그림을 쓰기</g)).toHaveLength(1);
-    expect(html).toContain("입는 인물");
-    expect(html).toContain("하나의 기준 그림이 아직 없습니다.");
+    const costume = render(d, (doc) => <AssetsPanel doc={doc} open={d.assets[1].id} />, true, { assets });
+    expect(costume).toContain("입는 인물");
+    expect(costume).toContain("하나의 기준 그림이 아직 없습니다.");
 
     const hana = d.characters[0].id;
     const unpicked = render(d, (doc) => <CharactersStage doc={doc} go={go} tab="voice" />, true, { assets });

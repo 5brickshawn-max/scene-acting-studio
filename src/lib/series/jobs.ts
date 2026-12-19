@@ -172,8 +172,8 @@ export const PLAN_OUT = {
   sx_assets: z.object({
     items: z.array(
       z.object({
-        kind: z.enum(ASSET_KINDS).describe("location 장소 · prop 소품 · costume 의상(기본 의상이 아닌 갈아입는 옷)"),
-        name: z.string().describe("이름 — 장소는 씬 제목에 쓰인 장소 이름 그대로, 소품·의상은 대본이 부르는 이름"),
+        kind: z.enum(ASSET_KINDS).describe("location 장소 · prop 소품 · costume 의상(기본 의상이 아닌 갈아입는 옷) · art 미술(화면에 얹는 그림 요소)"),
+        name: z.string().describe("이름 — 장소는 씬 제목에 쓰인 장소 이름 그대로, 소품·의상·미술은 대본이 부르는 이름"),
         description: z.string().describe("모습(한국어, 2~4문장): 그림으로 그릴 수 있게 형태·색·재질·크기, 장소는 공간의 구조와 빛까지. 세계관의 ‘모습’과 어긋나지 않게"),
         character: z.string().describe("의상: 입는 인물의 이름(캐릭터 목록의 이름 그대로). 장소·소품은 빈 문자열"),
       }),

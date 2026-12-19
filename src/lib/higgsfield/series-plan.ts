@@ -172,12 +172,12 @@ export function assetPrompt(d: SeriesData, itemId: string): { prompt: string; re
   if (base) refLines.push(`Image reference ${n++}: the character who wears it. Keep the face, hair and body exactly; change only the clothes.`);
   if (sample) refLines.push(`Image reference ${n++}: the series' style sample. Match its drawing style exactly (line, colour, shading). Do not copy its characters or its place.`);
   if (a.refAssetIds.length) {
-    refLines.push(`${range(n, a.refAssetIds.length)}: the team's design references for this ${a.kind === "location" ? "place" : a.kind === "prop" ? "object" : "costume"}. Keep the shapes, colours and materials they show${sample ? ", redrawn in the series style" : ""}.`);
+    refLines.push(`${range(n, a.refAssetIds.length)}: the team's design references for this ${a.kind === "location" ? "place" : a.kind === "prop" ? "object" : a.kind === "art" ? "graphic element" : "costume"}. Keep the shapes, colours and materials they show${sample ? ", redrawn in the series style" : ""}.`);
     n += a.refAssetIds.length;
   }
   if (worldRefs.length) refLines.push(`${range(n, worldRefs.length)}: design references for this world's architecture and props.`);
   const taboo = d.world.taboos.length ? `Must not appear: ${d.world.taboos.map(one).join("; ")}.` : "";
-  const aspect = a.kind === "location" ? FORMAT_ASPECT[d.format] : a.kind === "prop" ? "1:1" : "3:4";
+  const aspect = a.kind === "location" ? FORMAT_ASPECT[d.format] : a.kind === "prop" || a.kind === "art" ? "1:1" : "3:4";
   const lines =
     a.kind === "location"
       ? [
@@ -197,7 +197,15 @@ export function assetPrompt(d: SeriesData, itemId: string): { prompt: string; re
             ...refLines,
             `Nothing else in the picture: no hands, no people, no scene. ${NO_TEXT}`,
           ]
-        : [
+        : a.kind === "art"
+          ? [
+              "Graphic element for an animated series — a drawn mark or effect that is laid over the picture (a thought balloon, an emotion mark, a sign, a magic effect): the element alone, whole and centred, flat front view, on a plain light-grey background.",
+              `Element: ${what}`,
+              style ? `Art style: ${style}` : "",
+              ...refLines,
+              `Nothing else in the picture: no people, no scene, no shadow on the ground. ${NO_TEXT}`,
+            ]
+          : [
             "Costume design picture for an animated series: ONE character, full body from head to feet, standing in a relaxed neutral pose, front three-quarter view.",
             owner ? `Character: ${one(owner.name)}${owner.appearance.trim() ? ` — ${one(owner.appearance)}` : ""}` : "",
             `Costume to wear: ${what}`,

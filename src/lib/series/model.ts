@@ -145,10 +145,13 @@ export const CharacterSchema = z.object({
   looks: z.array(LookSchema).max(MAX_LOOKS).default([]),
 });
 
-/** 애셋: the places, props and costumes the episodes use — each with its own picture, drawn once and reused. */
-export const ASSET_KINDS = ["location", "prop", "costume"] as const;
+/**
+ * 애셋: the places, props and costumes the episodes use — each with its own picture, drawn once and reused. 미술(art) is
+ * a drawn element laid over the picture: a thought balloon, an emotion mark, a screen sign.
+ */
+export const ASSET_KINDS = ["location", "prop", "costume", "art"] as const;
 export type AssetKindSx = (typeof ASSET_KINDS)[number];
-export const ASSET_KIND_LABEL: Record<AssetKindSx, string> = { location: "장소", prop: "소품", costume: "의상" };
+export const ASSET_KIND_LABEL: Record<AssetKindSx, string> = { location: "장소", prop: "소품", costume: "의상", art: "미술" };
 export const MAX_ASSET_ITEMS = 80;
 export const MAX_ASSET_REFS = 4;
 export const AssetItemSchema = z.object({
