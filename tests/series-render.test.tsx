@@ -241,6 +241,17 @@ describe("series and episode editors", () => {
     expect(html).toContain("13. 편집·내보내기");
     const linked = renderToStaticMarkup(<SeriesEditor {...base} initialData={{ ...one, episodes: [{ id: "a", title: "", summary: "", hook: "", projectId: "ep9" }] }} episodeRows={[]} work={rows} />);
     expect(linked).toContain('href="/projects/ep9?view=edit"');
+    // 대본 → 애셋 → 쇼트 분할: the assets stand between, with their own state and a way on
+    const at = { ...one, assets: [{ id: "a1", kind: "prop" as const, name: "손전등", description: "", characterId: "", refAssetIds: [], imageAssetId: "x", images: [] }, { id: "a2", kind: "art" as const, name: "풍선", description: "", characterId: "", refAssetIds: [], imageAssetId: "", images: [] }], episodes: [{ id: "a", title: "", summary: "", hook: "", projectId: "ep9" }] };
+    const stages = { scenes: "approved", script: "approved", shots: "empty", acting: "empty", video: "empty", edit: "empty" } as const;
+    const onAssets = renderToStaticMarkup(<SeriesEditor {...base} initialData={at} episodeRows={[{ projectId: "ep9", currentStep: 2, approvedThrough: 1, updatedAt: "", stages }]} work={rows} initialView="assets" />);
+    expect(onAssets).toContain("그림 1/2");
+    expect(onAssets).toMatch(/다음: (<!-- -->)?쇼트 분할/);
+    expect(onAssets).toContain("그림이 없는 애셋이 1개 있습니다.");
+    expect(onAssets).toContain('10. 쇼트 분할</span><span class="pill ">시작 전');
+    const onScript = renderToStaticMarkup(<EpisodeEditor {...base} initialData={createEpisode("p", 2, "")} seriesId="p" series={at} number={2} work={rows} initialView="script" />);
+    expect(onScript).toContain("승인하고 다음: 애셋 →");
+    expect(onScript).toContain("그림 1/2");
     const ep = renderToStaticMarkup(<EpisodeEditor {...base} initialData={createEpisode("p", 2, "하나와 몰리 2화")} seriesId="p" series={one} number={2} work={rows} initialView="script" />);
     expect(ep).toContain('href="/projects/p?view=world"');
     expect(ep).toContain('href="/projects/root"');

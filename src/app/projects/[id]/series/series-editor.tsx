@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { EP_STAGES, episodeNumber, isSingle, type EpStage } from "@/lib/series/model";
-import { EpisodeTabs, FlowNav, isFlowKey, type FlowKey, type WorkRow } from "./flow-nav";
+import { EP_STAGES, EP_STAGE_LABEL, episodeNumber, isSingle, type EpStage, type StageStatus } from "@/lib/series/model";
+import { EpisodeTabs, FlowNav, assetProgress, isFlowKey, type FlowKey, type WorkRow } from "./flow-nav";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
@@ -38,7 +38,7 @@ import { CharactersStage, IdeaStage, LoglineStage, PlanStage, StyleStage, WorldS
 import { AssetsPanel } from "./assets-panel";
 import { useMissingAssets, usePictureNudge } from "./visual";
 
-export type EpisodeRow = { projectId: string; currentStep: number; approvedThrough: number; updatedAt: string };
+export type EpisodeRow = { projectId: string; currentStep: number; approvedThrough: number; updatedAt: string; /** each production stage as it stands (single-episode documents) */ stages?: Record<EpStage, StageStatus> };
 
 const OPS = { parse: parseSeries, reopen: (d: SeriesData, stage: Stage | "settings") => (stage === "settings" ? d : editStage(d, stage, (x) => x)) };
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800];
@@ -123,7 +123,7 @@ export function SeriesEditor(props: {
   /** The production document (scenes to export) is made the first time one of its stages is opened. */
   async function openProduction(k: FlowKey) {
     if (!isFlowKey(k)) return;
-    if (epId) return router.push(`/projects/${epId}?view=${k}`);
+    if (epId) return void ((await doc.flush()) && router.push(`/projects/${epId}?view=${k}`));
     setOpening(true);
     setOpenError(null);
     if (!(await doc.flush())) return setOpening(false);
@@ -158,9 +158,10 @@ export function SeriesEditor(props: {
       <main className="mx-auto max-w-[1500px] px-4 sm:px-6 py-6 grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
         <FlowNav
           current={view === "episodes" ? null : view}
+          assets={assetProgress(d)}
           local={(k) => k === "assets" || (STAGES as readonly string[]).includes(k) || !single}
           go={(k) => go(k === "assets" || (STAGES as readonly string[]).includes(k) ? (k as View) : "episodes")}
-          status={(k) => (k === "assets" ? null : (STAGES as readonly string[]).includes(k) ? stageStatus(d, k as Stage) : !single || !epRow ? null : EP_STAGES.indexOf(k as EpStage) <= epRow.approvedThrough ? "approved" : "draft")}
+          status={(k) => (k === "assets" ? null : (STAGES as readonly string[]).includes(k) ? stageStatus(d, k as Stage) : !single || !epRow ? null : epRow.stages?.[k as EpStage] ?? (EP_STAGES.indexOf(k as EpStage) <= epRow.approvedThrough ? "approved" : "empty"))}
           href={(k) => (epId ? `/projects/${epId}?view=${k}` : null)}
           open={props.canEdit ? (k) => void openProduction(k) : undefined}
           busy={opening}
@@ -178,7 +179,10 @@ export function SeriesEditor(props: {
           {view === "plan" && <PlanStage doc={doc} go={go} />}
           {view === "style" && <StyleStage doc={doc} go={go} />}
           {view === "characters" && <CharactersStage doc={doc} go={go} />}
-          {view === "assets" && <AssetsPanel doc={doc} />}
+          {view === "assets" && <AssetsPanel
+              doc={doc}
+              next={single ? (epId || props.canEdit ? { label: EP_STAGE_LABEL.shots, go: () => void openProduction("shots"), busy: opening } : undefined) : { label: "회차 작업", go: () => go("episodes") }}
+            />}
           {view === "episodes" && <EpisodesPanel doc={doc} rows={props.episodeRows} go={go} />}
         </div>
       </main>

@@ -41,7 +41,8 @@ import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
 import { VersionHistoryView } from "../history";
 import { DocHeader, DocNotices } from "./doc-frame";
-import { EpisodeTabs, FlowNav, type WorkRow } from "./flow-nav";
+import { useRouter } from "next/navigation";
+import { EpisodeTabs, FlowNav, assetProgress, type WorkRow } from "./flow-nav";
 import { ShotsStage } from "./shots-stage";
 import { ActingStage } from "./acting-stage";
 import { VideoStage } from "./video-stage";
@@ -138,12 +139,21 @@ export function EpisodeEditor(props: {
     setView(v);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  const router = useRouter();
+  /** 애셋 is kept with the planning document: the approval just given is saved before leaving this one. */
+  const approving = useRef<Promise<unknown> | null>(null);
+  const goAssets = async () => {
+    const saved = approving.current ? await approving.current : true;
+    if (saved && (await doc.flush())) router.push(`/projects/${props.seriesId}?view=assets`);
+  };
   const shell = (stage: EpStage) => ({
     title: EP_STAGE_LABEL[stage],
     status: epStageStatus(d, stage, mark),
     issues: epStageIssues(d, stage, mark, cast),
     notes: epStageNotes(d, stage, series.episodeSeconds),
-    onApprove: () => void doc.commit(approveEpStage(doc.data, stage, mark), "approve", `${EP_STAGE_LABEL[stage]} 승인`),
+    onApprove: () => {
+      approving.current = doc.commit(approveEpStage(doc.data, stage, mark), "approve", `${EP_STAGE_LABEL[stage]} 승인`);
+    },
     onReopen: () => void doc.commit(editEpStage(doc.data, stage, (x) => x), "unapprove", `${EP_STAGE_LABEL[stage]} 승인 취소`),
   });
 
@@ -164,6 +174,7 @@ export function EpisodeEditor(props: {
       <main className="mx-auto max-w-[1500px] px-4 sm:px-6 py-6 grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
         <FlowNav
           current={view}
+          assets={assetProgress(series)}
           local={(k) => (EP_STAGES as readonly string[]).includes(k)}
           go={(k) => go(k as EpStage)}
           status={(k) => (k === "assets" ? null : (EP_STAGES as readonly string[]).includes(k) ? epStageStatus(d, k as EpStage, mark) : stageStatus(series, k as Stage))}
@@ -201,7 +212,7 @@ export function EpisodeEditor(props: {
           </StageShell>
         )}
         {view === "script" && (
-          <StageShell {...shell("script")} next={{ label: "쇼트 분할", go: () => go("shots") }} help="씬마다 지문과 대사를 씁니다. 지문 한 블록이 대략 한 컷이 됩니다. 예상 길이는 대사 1초에 다섯 글자쯤으로 어림한 값입니다.">
+          <StageShell {...shell("script")} next={{ label: "애셋", go: () => void goAssets() }} help="씬마다 지문과 대사를 씁니다. 지문 한 블록이 대략 한 컷이 됩니다. 예상 길이는 대사 1초에 다섯 글자쯤으로 어림한 값입니다.">
             <ScriptStage doc={doc} cast={cast} chain={chain === "ep_script"} setChain={(v, fresh) => { scriptFresh.current = Boolean(fresh); setChain(v ? "ep_script" : ""); }} title={`${series.title} ${number || d.number}화`.trim()} source={series.source} />
           </StageShell>
         )}

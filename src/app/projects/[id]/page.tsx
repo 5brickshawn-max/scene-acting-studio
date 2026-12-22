@@ -7,7 +7,7 @@ import { mergeJobs } from "@/lib/jobs";
 import { readProjectData } from "@/lib/domain/project";
 import { NoAccess } from "@/components/no-access";
 import type { JobView } from "@/lib/types";
-import { docKind, episodeNumber, readEpisode, readSeries, type SeriesData } from "@/lib/series/model";
+import { EP_STAGES, docKind, epStageStatus, episodeNumber, isSingle, readEpisode, readSeries, seriesBasis, type EpStage, type SeriesData, type StageStatus } from "@/lib/series/model";
 import type { WorkRow } from "./series/flow-nav";
 import { Editor } from "./editor";
 import { SeriesEditor, type EpisodeRow } from "./series/series-editor";
@@ -46,9 +46,16 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     const read = readSeries(ver?.data);
     const ids = read.data.episodes.map((e) => e.projectId).filter(Boolean);
     const { data: eps } = ids.length
-      ? await sb.from("projects").select("id, current_step, approved_through, updated_at").in("id", ids)
-      : { data: [] as { id: string; current_step: number; approved_through: number; updated_at: string }[] };
+      ? await sb.from("projects").select("id, current_version, current_step, approved_through, updated_at").in("id", ids)
+      : { data: [] as { id: string; current_version: number; current_step: number; approved_through: number; updated_at: string }[] };
     const episodeRows: EpisodeRow[] = (eps ?? []).map((e) => ({ projectId: e.id, currentStep: e.current_step, approvedThrough: e.approved_through, updatedAt: e.updated_at }));
+    // one episode per document: the menu shows its production stages exactly as the production document does
+    if (isSingle(read.data) && eps?.[0]) {
+      const { data: ev } = await sb.from("project_versions").select("data").eq("project_id", eps[0].id).eq("version", eps[0].current_version).maybeSingle();
+      const ep = ev ? readEpisode(ev.data) : null;
+      const mark = seriesBasis(read.data);
+      if (ep && !ep.recovered) episodeRows[0].stages = Object.fromEntries(EP_STAGES.map((k) => [k, epStageStatus(ep.data, k, mark)])) as Record<EpStage, StageStatus>;
+    }
     // pictures the series points at (anything not uploaded under this project is fetched by the editor)
     return <SeriesEditor {...common} initialData={read.data} recovered={read.recovered} episodeRows={episodeRows} initialAssets={assets} work={await workOf(id, read.data)} initialView={view} />;
   }

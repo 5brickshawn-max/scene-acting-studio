@@ -2,6 +2,8 @@
 import { useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import {
+  EP_STAGE_LABEL,
+  isSingle,
   FORMATS,
   FORMAT_ASPECT,
   MAX_CHARACTER_REFS,
@@ -44,7 +46,7 @@ function shell(doc: SeriesDoc, stage: Stage, go: P["go"]) {
     issues: stageIssues(doc.data, stage),
     onApprove: () => void doc.commit(approveStage(doc.data, stage), "approve", `${STAGE_LABEL[stage]} 승인`),
     onReopen: () => void doc.commit(editStage(doc.data, stage, (d) => d), "unapprove", `${STAGE_LABEL[stage]} 승인 취소`),
-    next: nextStage ? { label: STAGE_LABEL[nextStage], go: () => go(nextStage) } : { label: "회차 작업", go: () => go("episodes") },
+    next: nextStage ? { label: STAGE_LABEL[nextStage], go: () => go(nextStage) } : { label: isSingle(doc.data) ? EP_STAGE_LABEL.scenes : "회차 작업", go: () => go("episodes") },
   };
 }
 

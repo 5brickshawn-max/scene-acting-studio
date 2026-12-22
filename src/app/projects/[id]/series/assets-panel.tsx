@@ -66,7 +66,7 @@ function UploadPicture({ onDone, label, className }: { onDone: (id: string) => v
 /** An uploaded picture is the team's own: kept with the item's references (the newest pushes the oldest out), and used. */
 const withUpload = (a: AssetItem, id: string): AssetItem => ({ ...a, refAssetIds: [...a.refAssetIds.filter((x) => x !== id), id].slice(-MAX_ASSET_REFS), imageAssetId: id });
 
-export function AssetsPanel({ doc, tab: firstTab, open: firstOpen }: { doc: SeriesDoc; tab?: AssetKindSx; open?: string }) {
+export function AssetsPanel({ doc, tab: firstTab, open: firstOpen, next }: { doc: SeriesDoc; tab?: AssetKindSx; open?: string; next?: { label: string; go: () => void; busy?: boolean } }) {
   const { canEdit, assets: pictures, workspaceId, projectId, addAsset } = usePlan();
   const d = doc.data;
   const model = seriesModel(d.style.model);
@@ -277,6 +277,17 @@ export function AssetsPanel({ doc, tab: firstTab, open: firstOpen }: { doc: Seri
         >
           + {ASSET_KIND_LABEL[tab]} 더하기
         </button>
+      )}
+      {next && (
+        <div className="card p-4 flex flex-wrap items-center gap-3">
+          <button className="btn btn-primary" disabled={next.busy} onClick={next.go}>
+            다음: {next.label} →
+          </button>
+          <span className="text-sm text-muted">
+            {!d.assets.length ? "아직 애셋이 없습니다. " : empty ? `그림이 없는 애셋이 ${empty}개 있습니다. ` : "모든 애셋에 그림이 있습니다. "}
+            {(!d.assets.length || empty > 0) && "지금 넘어가고 영상을 만들기 전에 채워도 됩니다."}
+          </span>
+        </div>
       )}
     </section>
   );

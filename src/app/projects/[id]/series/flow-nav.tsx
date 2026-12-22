@@ -20,12 +20,15 @@ export const FLOW: { title: string; keys: FlowKey[] }[] = [
   { title: "대본", keys: ["scenes", "script", "assets"] },
   { title: "제작", keys: EP_STAGES.filter((s) => s !== "scenes" && s !== "script") },
 ];
-export const flowLabel = (k: FlowKey) => (k === "assets" ? "애셋 (장소·소품·의상·미술)" : (STAGE_LABEL as Record<string, string>)[k] ?? EP_STAGE_LABEL[k as EpStage]);
+export const flowLabel = (k: FlowKey) => (k === "assets" ? "애셋" : (STAGE_LABEL as Record<string, string>)[k] ?? EP_STAGE_LABEL[k as EpStage]);
+/** 애셋 is a library without an approval: how many of its items have their picture is its state. */
+export const assetProgress = (d: SeriesData) => ({ total: d.assets.length, done: d.assets.filter((a) => a.imageAssetId).length });
 export const isFlowKey = (k: string | undefined): k is FlowKey => Boolean(k) && FLOW.some((g) => g.keys.includes(k as FlowKey));
 
 export function FlowNav(props: {
   current: FlowKey | null;
   status: (k: FlowKey) => StageStatus | null;
+  assets: { total: number; done: number };
   /** a stage of this document */
   local: (k: FlowKey) => boolean;
   go: (k: FlowKey) => void;
@@ -50,7 +53,13 @@ export function FlowNav(props: {
                   <span className="flex-1 truncate">
                     {n}. {flowLabel(k)}
                   </span>
-                  {st && <StatusPill status={st} />}
+                  {k !== "assets" ? (
+                    st && <StatusPill status={st} />
+                  ) : props.assets.total ? (
+                    <span className={`pill ${props.assets.done === props.assets.total ? "pill-ok" : "pill-accent"}`}>{`그림 ${props.assets.done}/${props.assets.total}`}</span>
+                  ) : (
+                    <StatusPill status="empty" />
+                  )}
                 </>
               );
               const href = props.local(k) ? null : props.href(k);
