@@ -15,6 +15,8 @@ import {
   blockSeconds,
   editEpStage,
   epStageIssues,
+  epStageNotes,
+  speakersOf,
   epStageStatus,
   episodePlannedSeconds,
   episodeShotCount,
@@ -139,7 +141,8 @@ export function EpisodeEditor(props: {
   const shell = (stage: EpStage) => ({
     title: EP_STAGE_LABEL[stage],
     status: epStageStatus(d, stage, mark),
-    issues: epStageIssues(d, stage, mark, series.episodeSeconds, cast),
+    issues: epStageIssues(d, stage, mark, cast),
+    notes: epStageNotes(d, stage, series.episodeSeconds),
     onApprove: () => void doc.commit(approveEpStage(doc.data, stage, mark), "approve", `${EP_STAGE_LABEL[stage]} 승인`),
     onReopen: () => void doc.commit(editEpStage(doc.data, stage, (x) => x), "unapprove", `${EP_STAGE_LABEL[stage]} 승인 취소`),
   });
@@ -495,7 +498,7 @@ function ScriptStage({ doc, cast, chain, setChain, title, source }: { doc: EpDoc
                     {b.kind === "dialogue" && (
                       <>
                         <input
-                          className={`input w-32 ${b.character.trim() && !cast.includes(b.character.trim()) ? "border-[#e0b04a]" : ""}`}
+                          className={`input w-32 ${speakersOf(b.character, cast).some((n) => !cast.includes(n)) ? "border-[#e0b04a]" : ""}`}
                           list={listId}
                           value={b.character}
                           disabled={!canEdit}

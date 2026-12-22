@@ -135,7 +135,7 @@ describe("연기·영상 프롬프트", () => {
     let d = ep;
     for (const st of ["scenes", "script", "shots"] as const) d = approveEpStage(d, st, mark);
     expect(d.approvedThrough).toBe(2);
-    expect(epStageIssues(d, "acting", mark, 30, []).join()).toContain("S#1: 연기 설계가 없는 쇼트가 4개 있습니다.");
+    expect(epStageIssues(d, "acting", mark, []).join()).toContain("S#1: 연기 설계가 없는 쇼트가 4개 있습니다.");
     d = applyEpisodeJob(d, "ep_acting", acting, {}, series);
     expect(epStageStatus(d, "acting", mark)).toBe("draft");
     expect(epStageStatus(d, "shots", mark)).toBe("approved");
@@ -145,5 +145,17 @@ describe("연기·영상 프롬프트", () => {
     expect(epStageStatus(changed, "acting", mark)).toBe("recheck");
     const board = editEpStage(d, "board", (x) => ({ ...x, dummies: {} }));
     expect(epStageStatus(board, "acting", mark)).toBe("approved");
+  });
+});
+
+describe("함께 말하는 대사", () => {
+  it("goes to the video model as two people speaking together, each with their voice", () => {
+    const { series: base, ep: e } = setup();
+    const series = { ...base, characters: base.characters.map((c) => ({ ...c, voiceSampleAssetId: `v-${c.name}` })) };
+    const ep = { ...e, scenes: e.scenes.map((s) => ({ ...s, blocks: s.blocks.map((b, i) => (i === 1 ? { ...b, character: "하나 / 아빠" } : b)) })) };
+    const sc = ep.scenes[0];
+    const out = sequencePrompt(series, ep, sc, sequencesOf(sc)[0], { voices: true });
+    expect(out.prompt).toContain("하나 and 아빠 say together");
+    expect(out.warnings.join()).not.toContain("목소리 샘플이 없는");
   });
 });

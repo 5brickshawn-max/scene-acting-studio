@@ -130,7 +130,7 @@ describe("쇼트 분할", () => {
     let d = approveEpStage(approveEpStage(ep, "scenes", mark), "script", mark);
     expect(d.approvedThrough).toBe(1);
     expect(epStageStatus(d, "shots", mark)).toBe("empty");
-    expect(epStageIssues(d, "shots", mark, 60, []).join()).toContain("S#1: 쇼트가 없습니다.");
+    expect(epStageIssues(d, "shots", mark, []).join()).toContain("S#1: 쇼트가 없습니다.");
     d = applyEpisodeJob(d, "ep_shots", answer, { sceneIds: [d.scenes[0].id] }, series);
     expect(epStageStatus(d, "shots", mark)).toBe("draft");
     d = approveEpStage(d, "shots", mark);

@@ -149,11 +149,11 @@ describe("회차: 씬 구성과 대본", () => {
   it("scene cards come first; the script is written scene by scene and its length is estimated", () => {
     let ep = createEpisode("s", 1, "캠핑 소동");
     expect(docKind(ep)).toBe("episode");
-    expect(epStageIssues(ep, "scenes", mark, 420, ["하나", "아빠"])).toEqual(["씬을 하나 이상 만드세요."]);
+    expect(epStageIssues(ep, "scenes", mark, ["하나", "아빠"])).toEqual(["씬을 하나 이상 만드세요."]);
     ep = applyEpisodeJob(ep, "ep_scenes", scenes);
     expect(ep.scenes.map((s) => s.place)).toEqual(["캠핑장", "숲"]);
-    expect(epStageIssues(ep, "scenes", mark, 420, [])).toEqual([]);
-    expect(epStageIssues(ep, "script", mark, 420, []).some((m) => m === "먼저 씬 구성을 승인하세요.")).toBe(true);
+    expect(epStageIssues(ep, "scenes", mark, [])).toEqual([]);
+    expect(epStageIssues(ep, "script", mark, []).some((m) => m === "먼저 씬 구성을 승인하세요.")).toBe(true);
     ep = approveEpStage(ep, "scenes", mark);
     // one request writes the scenes it was asked for and leaves the others alone
     ep = applyEpisodeJob(
@@ -166,7 +166,7 @@ describe("회차: 씬 구성과 대본", () => {
     expect(ep.scenes[1].blocks).toEqual([]);
     expect(blockSeconds(ep.scenes[0].blocks[1])).toBeCloseTo(4 / 5.5 + 0.6, 5);
     expect(epStageStatus(ep, "scenes", mark)).toBe("approved");
-    const issues = epStageIssues(ep, "script", mark, 420, ["아빠"]);
+    const issues = epStageIssues(ep, "script", mark, ["아빠"]);
     expect(issues).toContain("S#2: 대본이 비어 있습니다.");
     expect(issues.join(" ")).toContain("캐릭터에 없는 이름이 대사를 합니다: 하나");
   });
@@ -395,5 +395,33 @@ describe("미술 애셋", () => {
     expect(p.aspect).toBe("1:1");
     expect(p.prompt).toContain("Graphic element");
     expect(p.prompt).toContain("상상풍선");
+  });
+});
+
+import { epStageNotes, speakersOf } from "@/lib/series/model";
+describe("함께 말하는 대사", () => {
+  const cast = ["하나", "몰리", "아빠", "할아버지(논노)", "이탈리안 남자", "이탈리안 여자"];
+  const line = (character: string, text: string) => ({ id: character + text, kind: "dialogue" as const, character, paren: "", text });
+  const withLines = (blocks: ReturnType<typeof line>[]) => {
+    const ep = applyEpisodeJob(createEpisode("s", 1, ""), "ep_scenes", { scenes: [{ intExt: "EXT", place: "숲", time: "밤", summary: "s", seconds: 10 }] });
+    return { ...ep, scenes: ep.scenes.map((s) => ({ ...s, blocks })) };
+  };
+  it("a joint line belongs to each of its speakers", () => {
+    expect(speakersOf("하나 / 몰리", cast)).toEqual(["하나", "몰리"]);
+    expect(speakersOf("할아버지(논노) / 아빠", cast)).toEqual(["할아버지(논노)", "아빠"]);
+    expect(speakersOf("할아버지(논노, 72세)", cast)).toEqual(["할아버지(논노, 72세)"]);
+    expect(speakersOf("R/C", ["R/C"])).toEqual(["R/C"]);
+    expect(speakersOf(" ", cast)).toEqual([]);
+  });
+  it("only a name the cast lacks is reported", () => {
+    const ok = withLines([line("하나 / 몰리", "아빠!"), line("이탈리안 남자 / 이탈리안 여자", "Ciao!")]);
+    expect(epStageIssues(ok, "script", "m", cast).join()).not.toContain("캐릭터에 없는 이름");
+    expect(epStageIssues(withLines([line("하나 / 유령", "으악!")]), "script", "m", cast).join()).toContain("캐릭터에 없는 이름이 대사를 합니다: 유령.");
+  });
+  it("an English line is timed by its words, and the length is a note, not a block", () => {
+    expect(blockSeconds(line("아빠", "Yes! They’re asleep!"))).toBeCloseTo(3 / 2.7 + 0.6, 5);
+    const ep = withLines([line("하나", "아빠, 벌레!")]);
+    expect(epStageNotes(ep, "script", 600).join()).toContain("30% 넘게 차이");
+    expect(epStageIssues(ep, "script", "m", cast).join()).not.toContain("30%");
   });
 });

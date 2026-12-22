@@ -689,10 +689,22 @@ export const sceneHeading = (sc: Scene, i: number) => `S#${String(i + 1).padStar
  * after it, an action line at reading pace (what it describes takes about as long as it takes to say).
  */
 export function blockSeconds(b: Block) {
-  // letters only: spaces and punctuation are not spoken
-  const n = b.text.replace(/[\s\p{P}\p{S}]+/gu, "").length;
-  if (!n) return 0;
-  return b.kind === "dialogue" ? n / 5.5 + 0.6 : n / 9 + 0.5;
+  // letters only: spaces and punctuation are not spoken. Writing with an alphabet is counted in words, not letters
+  const words = (b.text.match(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}'’]*[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}][\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}'’]*/gu) ?? []).length;
+  const n = b.text.replace(/[\s\p{P}\p{S}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]+/gu, "").length;
+  if (!n && !words) return 0;
+  return b.kind === "dialogue" ? n / 5.5 + words / 2.7 + 0.6 : n / 9 + words / 4.5 + 0.5;
+}
+
+/**
+ * Who says a line. A script gives a line to several people at once ("하나 / 몰리", "아빠, 하나"): each of them is a
+ * speaker. A name the cast has as it stands is one person, whatever signs are in it; signs inside brackets do not part.
+ */
+export function speakersOf(character: string, castNames: string[]): string[] {
+  const name = character.trim();
+  if (!name) return [];
+  if (castNames.includes(name)) return [name];
+  return [...new Set(name.split(/[/／,、&+·](?![^(]*\))/).map((x) => x.trim()).filter(Boolean))];
 }
 export const sceneScriptSeconds = (sc: Scene) => sc.blocks.reduce((t, b) => t + blockSeconds(b), 0);
 export const episodeScriptSeconds = (d: EpisodeData) => d.scenes.reduce((t, sc) => t + sceneScriptSeconds(sc), 0);
@@ -747,7 +759,7 @@ export function epStageStatus(d: EpisodeData, stage: EpStage, seriesMark: string
   return started ? "draft" : "empty";
 }
 
-export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string, target: number, castNames: string[]): string[] {
+export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string, castNames: string[]): string[] {
   const out: string[] = [];
   if (stage === "scenes") {
     if (!d.scenes.length) out.push("씬을 하나 이상 만드세요.");
@@ -755,9 +767,6 @@ export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string
       if (!sc.place.trim()) out.push(`S#${i + 1}: 장소를 적으세요.`);
       if (!sc.summary.trim()) out.push(`S#${i + 1}: 씬에서 일어나는 일을 적으세요.`);
     });
-    const planned = episodePlannedSeconds(d);
-    if (d.scenes.length && target && Math.abs(planned - target) > target * 0.25)
-      out.push(`씬 길이의 합이 ${fmtSeconds(planned)}로, 회차 길이 ${fmtSeconds(target)}와 25% 넘게 차이 납니다.`);
   } else if (stage === "edit") {
     if (epStageStatus(d, "video", seriesMark) !== "approved") out.push("먼저 영상 생성을 승인하세요.");
     if (!pickedClips(d).length) out.push("채택한 테이크가 없습니다.");
@@ -781,19 +790,23 @@ export function epStageIssues(d: EpisodeData, stage: EpStage, seriesMark: string
         if (!sh.description.trim()) out.push(`${shotCode(i, k)}: 쇼트 설명을 적으세요.`);
       });
     });
-    const sec = episodeShotSeconds(d);
-    if (sec && target && Math.abs(sec - target) > target * 0.3) out.push(`쇼트 길이의 합이 ${fmtSeconds(sec)}로, 회차 길이 ${fmtSeconds(target)}와 30% 넘게 차이 납니다.`);
   } else {
     if (epStageStatus(d, "scenes", seriesMark) !== "approved") out.push("먼저 씬 구성을 승인하세요.");
     d.scenes.forEach((sc, i) => {
       if (!sc.blocks.some((b) => b.text.trim())) out.push(`S#${i + 1}: 대본이 비어 있습니다.`);
     });
-    const unknown = [...new Set(d.scenes.flatMap((sc) => sc.blocks.filter((b) => b.kind === "dialogue" && b.character.trim() && !castNames.includes(b.character.trim())).map((b) => b.character.trim())))];
+    const unknown = [...new Set(d.scenes.flatMap((sc) => sc.blocks.filter((b) => b.kind === "dialogue").flatMap((b) => speakersOf(b.character, castNames)).filter((n) => !castNames.includes(n))))];
     if (unknown.length) out.push(`캐릭터에 없는 이름이 대사를 합니다: ${unknown.join(", ")}. 캐릭터 단계에 더하거나 이름을 맞추세요.`);
-    const sec = episodeScriptSeconds(d);
-    if (sec && target && Math.abs(sec - target) > target * 0.3) out.push(`대본의 예상 길이가 ${fmtSeconds(sec)}로, 회차 길이 ${fmtSeconds(target)}와 30% 넘게 차이 납니다.`);
   }
   return out;
+}
+
+/** Worth knowing before approving, but no reason to hold the stage: a given script may run longer than the setting. */
+export function epStageNotes(d: EpisodeData, stage: EpStage, target: number): string[] {
+  const sec = stage === "scenes" ? episodePlannedSeconds(d) : stage === "script" ? episodeScriptSeconds(d) : stage === "shots" ? episodeShotSeconds(d) : 0;
+  const what = stage === "scenes" ? "씬 길이의 합이" : stage === "script" ? "대본의 예상 길이가" : "쇼트 길이의 합이";
+  if (!sec || !target || Math.abs(sec - target) <= target * 0.3) return [];
+  return [`${what} ${fmtSeconds(sec)}로, 회차 길이 ${fmtSeconds(target)}와 30% 넘게 차이 납니다. 이대로 승인해도 됩니다.`];
 }
 
 function epProgress(d: EpisodeData): EpisodeData {

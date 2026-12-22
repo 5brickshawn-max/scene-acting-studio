@@ -9,7 +9,7 @@
  *
  * A sequence is a run of consecutive shots of one scene sent to the video model as one clip (hard cuts inside).
  */
-import { FORMAT_ASPECT, LOOK_KIND_LABEL, SEQ_MAX_SECONDS, SEQ_MAX_SHOTS, blockSeconds, shotLooks, type Character, type EpisodeData, type Look, type Scene, type SeriesData, type Shot } from "./model";
+import { FORMAT_ASPECT, LOOK_KIND_LABEL, SEQ_MAX_SECONDS, SEQ_MAX_SHOTS, blockSeconds, shotLooks, speakersOf, type Character, type EpisodeData, type Look, type Scene, type SeriesData, type Shot } from "./model";
 export { SEQ_MAX_SECONDS, SEQ_MAX_SHOTS };
 import { ANGLE_EN, MOVE_EN, SIZE_EN, aspectOf, layoutLine, type CastEntry } from "./board";
 
@@ -278,8 +278,9 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
 
   // 목소리 샘플: one per character who speaks in this sequence (only where the video model takes audio)
   const voices: VoiceRef[] = [];
+  const castNames = series.characters.map((c) => c.name.trim()).filter(Boolean);
   if (opts.voices) {
-    const speakers = new Set(seq.shots.flatMap((sh) => shotLines(sc, sh).map((b) => b.character.trim())));
+    const speakers = new Set(seq.shots.flatMap((sh) => shotLines(sc, sh).flatMap((b) => speakersOf(b.character, castNames))));
     for (const c of series.characters)
       if (speakers.has(c.name.trim()) && c.voiceSampleAssetId) voices.push({ n: voices.length + 1, name: c.name.trim(), assetId: c.voiceSampleAssetId });
     const without = [...speakers].filter((n) => n && !voices.some((v) => v.name === n));
@@ -322,9 +323,10 @@ export function sequencePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     if (a.hold.trim()) lines.push(`Moving hold: ${sentence(a.hold)}`);
     const said = shotLines(sc, sh);
     for (const b of said) {
-      const who = series.characters.find((c) => c.name.trim() === b.character.trim());
-      const delivery = a.cast.find((p) => p.characterId === who?.id)?.delivery.trim();
-      lines.push(`${b.character.trim() || "Voice"} says${delivery ? ` (${delivery.replace(/[.]+$/, "")})` : ""}: "${b.text.trim()}"`);
+      const names = speakersOf(b.character, castNames);
+      const who = names.map((n) => series.characters.find((c) => c.name.trim() === n)?.id);
+      const delivery = a.cast.find((p) => who.includes(p.characterId) && p.delivery.trim())?.delivery.trim();
+      lines.push(`${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} say together` : `${names[0] ?? "Voice"} says`}${delivery ? ` (${delivery.replace(/[.]+$/, "")})` : ""}: "${b.text.trim()}"`);
     }
     const need = said.reduce((t, b) => t + LINE_LEAD + speechSeconds(b.text), 0);
     if (need > sh.seconds + 0.3) warnings.push(`쇼트 ${k + 1}: 대사에 약 ${t1(need)}초가 필요한데 쇼트는 ${t1(sh.seconds)}초입니다. 말이 잘리거나 다음 쇼트로 밀립니다.`);

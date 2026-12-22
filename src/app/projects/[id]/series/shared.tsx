@@ -145,6 +145,8 @@ export function StageShell(props: {
   help: string;
   status: StageStatus;
   issues: string[];
+  /** said before approving; they do not hold it */
+  notes?: string[];
   onApprove: () => void;
   onReopen: () => void;
   next?: { label: string; go: () => void };
@@ -173,6 +175,7 @@ export function StageShell(props: {
             ))}
           </ul>
         )}
+        {props.status !== "approved" && props.notes?.map((m) => <p key={m} className="text-[14px] text-muted">참고: {m}</p>)}
         <div className="flex flex-wrap items-center gap-3">
           {props.status === "approved" ? (
             <>

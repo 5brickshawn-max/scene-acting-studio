@@ -94,9 +94,9 @@ describe("편집: the picked takes as one film", () => {
     const mark = seriesBasis(series);
     let d = ep;
     for (const st of ["scenes", "script", "shots", "acting"] as const) d = approveEpStage(d, st, mark);
-    expect(epStageIssues(d, "edit", mark, 30, []).join(" ")).toContain("먼저 영상 생성을 승인하세요");
+    expect(epStageIssues(d, "edit", mark, []).join(" ")).toContain("먼저 영상 생성을 승인하세요");
     d = approveEpStage(d, "video", mark);
-    expect(epStageIssues(d, "edit", mark, 30, [])).toEqual([]);
+    expect(epStageIssues(d, "edit", mark, [])).toEqual([]);
     expect(epStageStatus(d, "edit", mark)).toBe("empty");
     d = approveEpStage(d, "edit", mark);
     expect(d.approvedThrough).toBe(5);

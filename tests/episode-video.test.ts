@@ -145,11 +145,11 @@ describe("영상 생성: takes and the stage", () => {
     const sc = d.scenes[0];
     const [a, b] = sceneSeqIds(sc);
     expect(epStageStatus(d, "video", mark)).toBe("empty");
-    expect(epStageIssues(d, "video", mark, 30, []).join(" ")).toContain("채택한 테이크가 없는 시퀀스가 2개");
+    expect(epStageIssues(d, "video", mark, []).join(" ")).toContain("채택한 테이크가 없는 시퀀스가 2개");
     d = addTake(d, sc.id, a, take("v1"));
     expect(epStageStatus(d, "video", mark)).toBe("draft");
     d = addTake(d, sc.id, b, take("v2"));
-    expect(epStageIssues(d, "video", mark, 30, [])).toEqual([]);
+    expect(epStageIssues(d, "video", mark, [])).toEqual([]);
     d = approveEpStage(d, "video", mark);
     expect(epStageStatus(d, "video", mark)).toBe("approved");
     expect(d.approvedThrough).toBe(4);

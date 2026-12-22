@@ -20,7 +20,7 @@ export const FLOW: { title: string; keys: FlowKey[] }[] = [
   { title: "대본", keys: ["scenes", "script", "assets"] },
   { title: "제작", keys: EP_STAGES.filter((s) => s !== "scenes" && s !== "script") },
 ];
-export const flowLabel = (k: FlowKey) => (k === "assets" ? "애셋 (장소·소품·의상)" : (STAGE_LABEL as Record<string, string>)[k] ?? EP_STAGE_LABEL[k as EpStage]);
+export const flowLabel = (k: FlowKey) => (k === "assets" ? "애셋 (장소·소품·의상·미술)" : (STAGE_LABEL as Record<string, string>)[k] ?? EP_STAGE_LABEL[k as EpStage]);
 export const isFlowKey = (k: string | undefined): k is FlowKey => Boolean(k) && FLOW.some((g) => g.keys.includes(k as FlowKey));
 
 export function FlowNav(props: {

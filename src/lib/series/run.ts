@@ -279,7 +279,7 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
     .map(({ sc, i }) => `${sceneHeading(sc, i)}\n${sc.blocks.map((b) => (b.kind === "dialogue" ? `  ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text}` : `  ${b.text}`)).join("\n")}`)
     .join("\n\n");
   const numbers = ep.scenes.map((sc, i) => (ids.has(sc.id) ? i + 1 : 0)).filter(Boolean);
-  return `${head}\n\n[씬 구성]\n${cards}${written ? `\n\n[이미 쓴 씬의 대본 — 이어서 쓰되 고치지 않음]\n${written}` : ""}\n\n씬 ${numbers.map((n) => `S#${n}`).join(", ")}의 대본을 쓰세요(답의 scene에는 이 번호를 그대로). 씬마다 지문(action)과 대사(dialogue)를 화면에 나오는 순서대로 적습니다. 대사의 인물 이름은 캐릭터 목록의 이름 그대로 쓰세요. ${
+  return `${head}\n\n[씬 구성]\n${cards}${written ? `\n\n[이미 쓴 씬의 대본 — 이어서 쓰되 고치지 않음]\n${written}` : ""}\n\n씬 ${numbers.map((n) => `S#${n}`).join(", ")}의 대본을 쓰세요(답의 scene에는 이 번호를 그대로). 씬마다 지문(action)과 대사(dialogue)를 화면에 나오는 순서대로 적습니다. 대사의 인물 이름은 캐릭터 목록의 이름 그대로 쓰세요. 여러 인물이 함께 말하는 대사는 이름을 ‘ / ’로 이어 적습니다(예: 하나 / 아빠). ${
     given
       ? `\n\n${given}에 이 씬의 대사와 지문이 있으면 새로 쓰지 말고 그대로 옮기세요:\n- 대사는 원문과 한 글자도 다르지 않게, 원문의 순서대로, 하나도 빠뜨리지 않고 옮깁니다. 말투를 다듬거나 줄이거나 나누거나 합치지 않습니다. 원문에 없는 대사를 보태지 않습니다.\n- 지문도 원문의 문장 그대로 옮깁니다. 긴 지문은 문장이 끝나는 곳에서만 블록을 나눕니다(한 블록이 대략 한 컷) — 낱말은 바꾸지 않습니다. 원문에 없는 지문을 보태지 않습니다.\n- 괄호 속 연기 지시(예: (작게), (웃으며))는 paren에 원문 그대로 넣습니다.\n- 씬 길이에 맞추려고 원문을 줄이거나 늘리지 않습니다. 길이가 맞지 않아도 원문이 우선입니다.\n- 원문에 이 씬의 대사·지문이 없을 때에만 씬 카드에 따라 새로 씁니다.`
       : `${
