@@ -385,7 +385,7 @@ function KeyFrames(p: { series: SeriesData; ep: EpisodeData; sc: Scene; seq: Seq
   async function prepare(): Promise<Record<string, unknown>> {
     if (!withLayout) return {};
     const aspect = aspectOf(FORMAT_ASPECT[series.format]);
-    const cast = series.characters.map((c) => ({ id: c.id, name: c.name.trim() }));
+    const cast = series.characters.map((c) => ({ id: c.id, name: c.name.trim(), text: `${c.intro} ${c.appearance}`, wears: c.costume }));
     const at = sc.shots.findIndex((sh) => sh.id === seq.shots[0].id);
     const b = sceneBoards(sc.shots, cast, ep.dummies, aspect)[at]?.board;
     if (!b) return {};

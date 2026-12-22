@@ -11,6 +11,7 @@
  * (walls, furniture) belongs to the scene, so every shot of a scene shows the same room.
  */
 import { z } from "zod";
+import { dummyStyle, type DummyStyle } from "./dummy-look";
 
 const DEG = Math.PI / 180;
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -141,7 +142,7 @@ export type Dummy = z.infer<typeof DummySchema>;
 export type Dummies = Record<string, Dummy>;
 
 /** A figure with everything the drawing needs. */
-export type Actor = Fig & { label: string; color: string; body: Body; scale: number };
+export type Actor = Fig & { label: string; color: string; body: Body; scale: number; style: DummyStyle };
 
 // ───────────────────────── figures ─────────────────────────
 
@@ -179,14 +180,17 @@ const slow = (a: { body: Body }, aspect: number) => (bodyOf(a).kind === "biped" 
 const tight = (a: { body: Body }, h: number, aspect: number) => (h <= 0.85 ? h : 0.85 + (h - 0.85) * slow(a, aspect));
 const loose = (a: { body: Body }, h: number, aspect: number) => (h <= 0.85 ? h : 0.85 + (h - 0.85) / slow(a, aspect));
 
-export type CastEntry = { id: string; name: string; text?: string };
+/** `text` tells the body (소개·외형); `wears` (기본 의상) is only drawn — a rabbit-eared hat makes no rabbit. */
+export type CastEntry = { id: string; name: string; text?: string; wears?: string };
 /** Figures of a board, ready to draw: names and colours from the cast, bodies from the episode's dummies. */
 export function actorsOf(figs: Fig[], cast: CastEntry[], dummies: Dummies): Actor[] {
   return figs.map((f, i) => {
     const at = cast.findIndex((c) => c.id === f.id);
     const c = cast[at];
     const dm = dummies[f.id] ?? (c ? guessDummy(`${c.name} ${c.text ?? ""}`) : { body: "adult" as Body, scale: 1 });
-    return { ...f, label: c?.name || f.name || "엑스트라", color: c ? DUMMY_COLORS[at % (DUMMY_COLORS.length - 1)] : DUMMY_COLORS[DUMMY_COLORS.length - 1], body: dm.body, scale: dm.scale, pose: poseOf({ body: dm.body, pose: f.pose }), id: f.id || `x${i}` };
+    const color = c ? DUMMY_COLORS[at % (DUMMY_COLORS.length - 1)] : DUMMY_COLORS[DUMMY_COLORS.length - 1];
+    const style = dummyStyle(c?.name || f.name, c ? `${c.text ?? ""}. ${c.wears ?? ""}` : "", bodyOf(dm).kind, color);
+    return { ...f, label: c?.name || f.name || "엑스트라", color, style, body: dm.body, scale: dm.scale, pose: poseOf({ body: dm.body, pose: f.pose }), id: f.id || `x${i}` };
   });
 }
 

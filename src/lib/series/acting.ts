@@ -422,7 +422,7 @@ export function keyframePrompt(series: SeriesData, ep: EpisodeData, sc: Scene, s
     refs.length || opts.layout
       ? `Reference images:\n${[
           ...refs.map(refLine),
-          ...(opts.layout ? [`- Image ${refs.length + 1}: a rough layout built from plain dummies. Take from it only the camera angle, the framing and where each figure stands and faces (the name tags say who is who). The dummies, their colours, the grid floor and the tags must not appear in the picture.`] : []),
+          ...(opts.layout ? [`- Image ${refs.length + 1}: a rough layout built from block dummies. Take from it only the camera angle, the framing and where each figure stands and faces (the name tags say who is who). The dummies, their block shapes, faces, clothes and colours, the grid floor and the tags must not appear in the picture.`] : []),
         ].join("\n")}`
       : "",
     meta?.setting.trim() ? `SETTING: ${sentence(meta.setting)}` : `SETTING: ${sc.intExt === "EXT" ? "Exterior" : "Interior"}, ${sc.place.trim()}${sc.time.trim() ? `, ${sc.time.trim()}` : ""}.`,
