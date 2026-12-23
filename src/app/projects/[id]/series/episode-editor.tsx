@@ -35,7 +35,7 @@ import {
   type Scene,
   type SeriesData,
 } from "@/lib/series/model";
-import { applyEpisodeJob, nextActingBatch, nextScriptBatch, nextShotBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
+import { applyEpisodeJob, nextScriptBatch, nextShotBatch, type PlanInputT, type PlanJob } from "@/lib/series/jobs";
 import { sceneHeadings } from "@/lib/series/verbatim";
 import { useDoc, type Doc } from "../use-project-doc";
 import { useJobs } from "../use-jobs";
@@ -104,14 +104,14 @@ export function EpisodeEditor(props: {
   const addAsset = useCallback((a: AssetView) => setAssets((m) => (m.has(a.id) ? m : new Map(m).set(a.id, a))), []);
 
   // "빈 씬 모두 쓰기 / 나누기": one request does a few minutes of screen time; the next goes out when its answer is in
-  const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots" | "ep_acting">("");
+  const [chain, setChainState] = useState<"" | "ep_script" | "ep_shots">("");
   const sending = useRef(false);
   /** 대본: write anew (true), or move the given script in as it is */
   const scriptFresh = useRef(false);
   /** the jobs that were already there when the run started: an older failure does not stop a new run */
   const before = useRef(new Set<string>());
   const setChain = useCallback(
-    (on: "" | "ep_script" | "ep_shots" | "ep_acting") => {
+    (on: "" | "ep_script" | "ep_shots") => {
       if (on) before.current = new Set(jobs.jobs.map((j) => j.id));
       setChainState(on);
     },
@@ -122,7 +122,7 @@ export function EpisodeEditor(props: {
     const mine = jobs.jobs.filter((j) => j.kind === chain);
     if (mine.some((j) => active(j) || (j.status === "done" && j.applied_version === null))) return;
     if (mine[0]?.status === "failed" && !before.current.has(mine[0].id)) return setChainState("");
-    const batch = chain === "ep_script" ? nextScriptBatch(doc.data) : chain === "ep_shots" ? nextShotBatch(doc.data) : nextActingBatch(doc.data);
+    const batch = chain === "ep_script" ? nextScriptBatch(doc.data) : nextShotBatch(doc.data);
     if (!batch.length) return setChainState("");
     sending.current = true;
     void ask(chain, { sceneIds: batch, ...(chain === "ep_script" && scriptFresh.current ? { fresh: true } : {}) }).then((id) => {
@@ -198,7 +198,7 @@ export function EpisodeEditor(props: {
         )}
         {view === "acting" && (
           <StageShell {...shell("acting")} next={{ label: "영상 생성", go: () => go("video") }} help="쇼트를 시퀀스(한 번에 만드는 영상)로 묶고, 쇼트마다 인물의 연기를 설계해 영상 프롬프트를 만듭니다.">
-            <ActingStage doc={doc} series={series} chain={chain === "ep_acting"} setChain={(v) => setChain(v ? "ep_acting" : "")} />
+            <ActingStage doc={doc} series={series} />
           </StageShell>
         )}
         {view === "video" && (

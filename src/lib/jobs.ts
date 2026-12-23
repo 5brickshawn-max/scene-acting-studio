@@ -6,8 +6,11 @@ export function mergeJobs(recent: JobView[], open: JobView[]): JobView[] {
   return [...recent, ...open.filter((j) => !seen.has(j.id))].sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-/** A Claude job queued or running for this long is treated as stopped (the server closes it on the next visit). */
-export const STALE_JOB_MS = 15 * 60_000;
+/**
+ * A Claude job queued or running for this long is treated as stopped (the server closes it on the next visit). The
+ * routes end at 5 minutes, so nothing still working is ever this old; a longer wait only keeps its button locked.
+ */
+export const STALE_JOB_MS = 7 * 60_000;
 
 /** Show a Claude job that has been "running" far too long as failed, so its button works again. */
 export function withTimeouts(jobs: JobView[], now = Date.now()): JobView[] {

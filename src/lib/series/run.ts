@@ -24,6 +24,7 @@ import {
 import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
 import { sizeItems } from "./sizes";
 import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencePrompt, sequencesOf, shotLines, speechSeconds } from "./acting";
+import { actingParts, mergeActing, settleAll, type ActingPart } from "./acting-parts";
 import { SIZE_LABEL } from "./board";
 import { changedLines, correctionRequest, sceneHeadings, scenesCorrection, type SceneHeading, type ScriptOut } from "./verbatim";
 import { ANGLE_LABEL, MOVE_LABEL } from "./board";
@@ -219,7 +220,12 @@ function seriesPictures(kind: PlanJob, d: SeriesData, input: PlanInputT) {
 }
 
 /** `number`: where the episode stands in the plan now (the plan may have been reordered since the episode was made). */
-function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: SeriesData, src: string, input: PlanInputT): string {
+/** Requests sent at once for the sequences of a scene (연기 설계), and the time one still needs to be worth starting. */
+const ACTING_WIDTH = 5;
+const ACTING_MIN_MS = 45_000;
+
+/** `part`: the one sequence asked for (ep_acting); the rest of its scene is shown for context. */
+export function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: SeriesData, src: string, input: PlanInputT, part?: ActingPart): string {
   const head = `${seriesContext(d, "all")}\n\n[지금 쓰는 회차]\n${d.episodeCount === 1 ? "이 작품 한 편" : `전체 ${d.episodeCount}화 가운데 ${number}화`} · 회차 길이 ${fmtSeconds(d.episodeSeconds)}\n${
     ep.brief.trim()
       ? `이 회차의 내용(팀이 정함):\n${ep.brief.trim()}`
@@ -240,7 +246,7 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
     }${note(input)}`;
   const ids = new Set(input.sceneIds ?? ep.scenes.map((sc) => sc.id));
   if (kind === "ep_acting") {
-    const asked = ep.scenes.map((sc, i) => ({ sc, i })).filter(({ sc }) => ids.has(sc.id) && sc.shots.length);
+    const asked = ep.scenes.map((sc, i) => ({ sc, i })).filter(({ sc }) => (part ? sc.id === part.sceneId : ids.has(sc.id)) && sc.shots.length);
     if (!asked.length) throw new Error("연기를 설계할 쇼트가 없습니다. 먼저 쇼트를 나누세요.");
     const name = new Map(d.characters.map((c) => [c.id, c.name.trim()]));
     const text = asked
@@ -249,21 +255,23 @@ function episodeRequest(kind: PlanJob, ep: EpisodeData, number: number, d: Serie
         return `${sceneHeading(sc, i)}\n  씬 카드: ${sc.summary}\n${seqs
           .map(
             (q, n) =>
-              `  시퀀스 ${n + 1} (첫 쇼트 ${q.first + 1}, ${Math.round(q.seconds * 10) / 10}초 — 한 번에 생성되는 영상 하나)\n${q.shots
+              `  시퀀스 ${n + 1} (첫 쇼트 ${q.first + 1}, ${Math.round(q.seconds * 10) / 10}초 — 한 번에 생성되는 영상 하나)${part?.seqId === q.id ? " ← 이번에 설계할 시퀀스" : ""}\n${q.shots
                 .map((sh, k) => {
                   const no = q.first + k + 1;
                   const said = shotLines(sc, sh);
                   const stage = sc.blocks.filter((b) => sh.blockIds.includes(b.id) && b.kind === "action").map((b) => b.text.trim());
-                  return `    쇼트 ${no}: ${sh.size} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]} · ${sh.seconds}초 · 화면에 ${sh.characterIds.map((id) => (name.get(id) ? `${name.get(id)}${lookNote(d, sh, id)}` : "")).filter(Boolean).join(", ") || "인물 없음"}\n      설명: ${sh.description}${stage.length ? `\n      지문: ${stage.join(" ")}` : ""}${said.map((b) => `\n      대사 ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text} [약 ${speechSeconds(b.text)}초]`).join("")}`;
+                  return `    쇼트 ${no}: ${sh.size} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]} · ${sh.seconds}초 · 화면에 ${sh.characterIds.map((id) => (name.get(id) ? `${name.get(id)}${lookNote(d, sh, id)}` : "")).filter(Boolean).join(", ") || "인물 없음"}\n      설명: ${sh.description}${stage.length ? `\n      지문: ${stage.join(" ")}` : ""}${said.map((b) => `\n      대사 ${b.character}${b.paren ? ` (${b.paren})` : ""}: ${b.text} [약 ${speechSeconds(b.text)}초]`).join("")}${part && part.seqId !== q.id && sh.acting.ko ? `\n      이미 설계한 연기: ${sh.acting.ko}` : ""}`;
                 })
                 .join("\n")}`,
           )
           .join("\n")}`;
       })
       .join("\n\n");
-    return `${head}\n\n[연기를 설계할 씬 — 시퀀스와 쇼트]\n${text}\n\n당신은 이제 이 스튜디오의 액팅 디렉터입니다. 위 씬 ${asked
-      .map(({ i }) => `S#${i + 1}`)
-      .join(", ")}의 모든 쇼트에 연기를 설계하세요(답의 scene, first, shot에는 위에 적힌 번호를 그대로). 이 글은 영상 모델에 보낼 프롬프트에 그대로 들어갑니다. 영상은 캐릭터 시트, 장소 그림, 소품 그림과 이 글만으로 만들어집니다(포즈 그림 없음).\n\n${SERIES_ACTING_PRINCIPLES}\n\n${SPEECH_RULE}\n\n쓰는 법:\n- 프롬프트에 들어가는 칸(setting, scene, start, en, state, signs, action, face, hold, delivery)은 영어로, 짧고 구체적으로. 인물 이름과 대사에서 따온 말은 원문 그대로 둡니다. ko와 summary만 한국어입니다.\n- 대본의 지문·대사와 캐릭터의 성격·말투를 따릅니다. 대본에 없는 사건이나 대사를 지어내지 않습니다. 대사는 고치지 않습니다.\n- 카메라(사이즈·앵글·움직임)는 이미 정해져 있으니 다시 쓰지 않습니다. 외형·의상·그림체도 쓰지 않습니다(참고 그림이 보여 줍니다).\n- 금지를 늘어놓지 말고 일어나는 일을 씁니다.${note(input)}`;
+    return `${head}\n\n[연기를 설계할 씬 — 시퀀스와 쇼트]\n${text}\n\n당신은 이제 이 스튜디오의 액팅 디렉터입니다. ${
+      part
+        ? `위 씬 S#${part.scene}에서 시퀀스 ${part.no}(쇼트 ${part.shots.join(", ")})의 연기만 설계하세요. 다른 시퀀스는 앞뒤 흐름을 보라고 적은 것이니 답에 넣지 않습니다. 감정과 자세는 바로 앞 쇼트가 끝난 데서 이어지고 바로 뒤 쇼트로 넘어가게 합니다`
+        : `위 씬 ${asked.map(({ i }) => `S#${i + 1}`).join(", ")}의 모든 쇼트에 연기를 설계하세요`
+    }(답의 scene, first, shot에는 위에 적힌 번호를 그대로). 이 글은 영상 모델에 보낼 프롬프트에 그대로 들어갑니다. 영상은 캐릭터 시트, 장소 그림, 소품 그림과 이 글만으로 만들어집니다(포즈 그림 없음).\n\n${SERIES_ACTING_PRINCIPLES}\n\n${SPEECH_RULE}\n\n쓰는 법:\n- 프롬프트에 들어가는 칸(setting, scene, start, en, state, signs, action, face, hold, delivery)은 영어로, 짧고 구체적으로. 인물 이름과 대사에서 따온 말은 원문 그대로 둡니다. ko와 summary만 한국어입니다.\n- 대본의 지문·대사와 캐릭터의 성격·말투를 따릅니다. 대본에 없는 사건이나 대사를 지어내지 않습니다. 대사는 고치지 않습니다.\n- 카메라(사이즈·앵글·움직임)는 이미 정해져 있으니 다시 쓰지 않습니다. 외형·의상·그림체도 쓰지 않습니다(참고 그림이 보여 줍니다).\n- 금지를 늘어놓지 말고 일어나는 일을 씁니다.${note(input)}`;
   }
   if (kind === "ep_shots") {
     const asked = ep.scenes.map((sc, i) => ({ sc, i })).filter(({ sc }) => ids.has(sc.id) && sc.blocks.length);
@@ -349,6 +357,8 @@ export async function runPlanJob(jobId: string) {
     let text: string;
     let src = "";
     let pictures: Awaited<ReturnType<typeof imageBlocks>> = [];
+    /** 연기 설계: a request per sequence */
+    let parts: { part: ActingPart; text: string }[] = [];
     /** the script the team gave (the manuscript, or a long episode brief): a written script is held to it */
     let givenScript = "";
     /** the scene headings of that script: the scenes made are held to their number */
@@ -380,6 +390,11 @@ export async function runPlanJob(jobId: string) {
         text = r.text;
         pictures = await imageBlocks(r.items, 1024);
         if (pictures.length < r.items.length * 2) throw new Error("테이크의 장면이나 참고 그림을 읽지 못했습니다. 다시 시도하세요.");
+      } else if (kind === "ep_acting") {
+        const number = at >= 0 ? at + 1 : read.data.number;
+        parts = actingParts(read.data, job.input ?? {}).map((part) => ({ part, text: episodeRequest(kind, read.data, number, series.data, src, job.input ?? {}, part) }));
+        if (!parts.length) throw new Error("연기를 설계할 시퀀스가 없습니다. 쇼트를 다시 나눴다면 화면을 새로 고친 뒤 다시 시도하세요.");
+        text = "";
       } else text = episodeRequest(kind, read.data, at >= 0 ? at + 1 : read.data.number, series.data, src, job.input ?? {});
       if (kind === "ep_script" && !job.input?.fresh) givenScript = src.trim() || (read.data.brief.trim().length > 400 ? read.data.brief : "");
       // 씬 구성: the scenes of the given script, when it is this episode's alone (an old plan of several episodes shares one manuscript)
@@ -387,7 +402,23 @@ export async function runPlanJob(jobId: string) {
     } else throw new Error("이 작업은 시리즈 작품에서만 쓸 수 있습니다.");
 
     // the scenario comes first and is the same for every job of the series: cached, so the next stage reads it cheaply
-    const content = [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), ...pictures, { type: "text" as const, text }];
+    const contentOf = (text: string) => [...(src.trim() ? [{ type: "text" as const, text: sourceBlock(src), cache_control: { type: "ephemeral" as const } }] : []), ...pictures, { type: "text" as const, text }];
+    if (parts.length) {
+      const done = await settleAll(parts, ACTING_WIDTH, async (p) => {
+        if (deadline - Date.now() < ACTING_MIN_MS) throw new Error("AI 답이 시간 안에 끝나지 않았습니다.");
+        return callClaude(PLAN_OUT.ep_acting, SERIES_SYSTEM, [{ role: "user", content: contentOf(p.text) }], "medium", deadline);
+      });
+      for (const r of done) if (r.status === "rejected") console.error(aiErrorLog(job.kind, r.reason));
+      const ok = done.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      if (!ok.length) throw (done[0] as PromiseRejectedResult).reason;
+      const output = mergeActing(parts.map((p) => p.part), done.map((r) => (r.status === "fulfilled" ? r.value.output : null)));
+      if (!output.scenes.length) throw new Error("AI의 답에 요청한 쇼트가 없습니다. 다시 시도하세요.");
+      const sum = (k: "input" | "output") => ok.reduce((t, r) => t + r.usage[k], 0);
+      console.info(`[ai] ${kind}: ${ok.length} of ${parts.length} sequences, input ${sum("input")}, output ${sum("output")}`);
+      await sb.from("ai_jobs").update({ status: "done", output, input_tokens: sum("input"), output_tokens: sum("output"), finished_at: new Date().toISOString() }).eq("id", jobId);
+      return;
+    }
+    const content = contentOf(text);
     let result = await callClaude(PLAN_OUT[kind], SERIES_SYSTEM, [{ role: "user", content }], kind === "ep_review" ? "high" : "medium", deadline);
     // 원고 그대로: lines that are not in the given script word for word go back once
     const off = givenScript ? changedLines(givenScript, result.output as ScriptOut) : [];

@@ -8,7 +8,8 @@ import { useMemo, useState } from "react";
 import { fmtSeconds, hasActing, sceneHeading, shotCode, type EpisodeData, type Scene, type SeriesData, type Shot, type ShotActing } from "@/lib/series/model";
 import { ANGLE_LABEL, MOVE_LABEL, SIZE_LABEL } from "@/lib/series/board";
 import { SEQ_MAX_SECONDS, SEQ_MAX_SHOTS, sequencePrompt, sequencesOf, shotLines, shotSpeechSeconds, type Sequence } from "@/lib/series/acting";
-import { nextActingBatch } from "@/lib/series/jobs";
+import { openSequences } from "@/lib/series/acting-parts";
+import type { PlanInputT } from "@/lib/series/jobs";
 import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
 import { AiButton, usePlan } from "./shared";
@@ -18,11 +19,12 @@ const active = (j: JobView) => j.status === "queued" || j.status === "running";
 const REF_KIND = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상", size: "크기 비교" } as const;
 const CHANGE_LABEL = { "": "변화 없음", slow: "아주 천천히", snap: "스냅" } as const;
 
-export function ActingStage({ doc, series, chain, setChain }: { doc: EpDoc; series: SeriesData; chain: boolean; setChain: (v: boolean) => void }) {
+export function ActingStage({ doc, series }: { doc: EpDoc; series: SeriesData }) {
   const { canEdit, jobs } = usePlan();
   const d = doc.data;
+  const inputOf = (j: JobView) => (j.input ?? {}) as PlanInputT;
+  const ofScene = (j: JobView, id: string) => j.kind === "ep_acting" && (inputOf(j).sceneIds ?? []).includes(id);
   const todo = d.scenes.filter((sc) => sc.shots.length && sc.shots.some((sh) => !hasActing(sh))).length;
-  const working = jobs.jobs.some((j) => j.kind === "ep_acting" && active(j));
   const last = jobs.jobs.find((j) => j.kind === "ep_acting");
   const note = ((last?.status === "done" ? (last.output as { summary?: string } | null)?.summary : "") ?? "").trim();
   const setScene = (id: string, fn: (sc: Scene) => Scene) => doc.edit("acting", (x) => ({ ...x, scenes: x.scenes.map((sc) => (sc.id === id ? fn(sc) : sc)) }));
@@ -30,21 +32,13 @@ export function ActingStage({ doc, series, chain, setChain }: { doc: EpDoc; seri
   if (!d.scenes.some((sc) => sc.shots.length)) return <p className="card p-8 text-center text-muted">먼저 ‘쇼트 분할’에서 쇼트를 나누세요.</p>;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-dark" disabled={!canEdit || !nextActingBatch(d).length || chain || working} onClick={() => setChain(true)}>
-          {chain || working ? "AI가 연기를 설계하는 중…" : todo ? `연기 설계가 없는 씬 ${todo}개 설계하기` : "모든 쇼트에 연기 설계가 있습니다"}
-        </button>
-        {chain && <button className="btn btn-sm" onClick={() => setChain(false)}>이번 묶음까지만 하고 멈추기</button>}
-      </div>
+      <p className="font-semibold">{todo ? `연기 설계가 남은 씬 ${todo}개 — 씬마다 ‘이 씬 연기 설계’를 누르세요.` : "모든 쇼트에 연기 설계가 있습니다."}</p>
       <p className="text-[13px] text-muted">
         시퀀스는 한 번에 생성하는 영상 하나입니다(이어지는 쇼트 최대 {SEQ_MAX_SHOTS}개 · {SEQ_MAX_SECONDS}초, 그 안은 컷으로 이어짐). 연기는 캐릭터 액팅 스튜디오의 원칙으로 설계합니다: 감정 상태와 의도, 계기 → 눈 → 고개 → 몸의 순서, 대사의 단어에 묶인 동작, 표정이 바뀌는 두 속도, 무빙 홀드. 영상에는 포즈 그림 없이 캐릭터 시트·장소·소품 그림과 이 프롬프트만 보냅니다.
       </p>
-      {(chain || working) && (
-        <p className="notice notice-info" aria-live="polite">
-          씬을 화면 시간 1분 30초쯤씩 묶어 차례로 설계합니다(묶음마다 1~3분). 이 창을 열어 둔 동안 다음 묶음으로 이어집니다.
-        </p>
-      )}
-      {!working && last?.status === "failed" && <p className="notice notice-error">{last.error ?? "연기 설계에 실패했습니다."}</p>}
+      <p className="text-[13px] text-muted">
+        AI는 씬의 시퀀스를 따로따로, 여러 개를 동시에 설계합니다. 다 쓰지 못한 시퀀스가 있어도 쓴 것은 채워지고, 남은 시퀀스만 다시 쓸 수 있습니다. 여러 씬을 이어서 눌러도 됩니다.
+      </p>
       {note && <p className="notice notice-info">AI의 메모: {note}</p>}
       <ol className="space-y-4">
         {d.scenes.map((sc, i) =>
@@ -52,20 +46,30 @@ export function ActingStage({ doc, series, chain, setChain }: { doc: EpDoc; seri
             <li key={sc.id} className="card p-4 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-bold flex-1 min-w-[200px]">{sceneHeading(sc, i)}</h3>
+                {openSequences(sc).length > 0 && sc.shots.some(hasActing) && (
+                  <AiButton
+                    kind="ep_acting"
+                    small
+                    label={`남은 시퀀스 ${openSequences(sc).length}개 설계`}
+                    input={{ sceneIds: [sc.id], open: true }}
+                    disabled={jobs.jobs.some((j) => ofScene(j, sc.id) && active(j))}
+                    match={(j) => ofScene(j, sc.id) && Boolean(inputOf(j).open)}
+                  />
+                )}
                 <AiButton
                   kind="ep_acting"
                   small
                   withNote
                   label={sc.shots.some(hasActing) ? "이 씬 연기 다시 설계" : "이 씬 연기 설계"}
                   input={{ sceneIds: [sc.id] }}
-                  disabled={chain}
-                  match={(j) => ((j.input as { sceneIds?: string[] } | null)?.sceneIds ?? []).includes(sc.id)}
+                  disabled={jobs.jobs.some((j) => ofScene(j, sc.id) && active(j))}
+                  match={(j) => ofScene(j, sc.id) && !inputOf(j).seqId && !inputOf(j).open}
                   confirm={sc.shots.some(hasActing) ? "이 씬의 연기 설계를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
                 />
               </div>
               <ol className="space-y-3">
                 {sequencesOf(sc).map((q, n) => (
-                  <SequenceCard key={q.id} series={series} ep={d} sc={sc} sceneIndex={i} seq={q} no={n + 1} canEdit={canEdit} setScene={(fn) => setScene(sc.id, fn)} />
+                  <SequenceCard key={q.id} series={series} ep={d} sc={sc} sceneIndex={i} seq={q} no={n + 1} canEdit={canEdit} busy={jobs.jobs.some((j) => ofScene(j, sc.id) && active(j))} setScene={(fn) => setScene(sc.id, fn)} />
                 ))}
               </ol>
             </li>
@@ -76,7 +80,7 @@ export function ActingStage({ doc, series, chain, setChain }: { doc: EpDoc; seri
   );
 }
 
-function SequenceCard(p: { series: SeriesData; ep: EpisodeData; sc: Scene; sceneIndex: number; seq: Sequence; no: number; canEdit: boolean; setScene: (fn: (sc: Scene) => Scene) => void }) {
+function SequenceCard(p: { series: SeriesData; ep: EpisodeData; sc: Scene; sceneIndex: number; seq: Sequence; no: number; canEdit: boolean; /** the AI is writing in this scene */ busy: boolean; setScene: (fn: (sc: Scene) => Scene) => void }) {
   const { series, sc, seq, canEdit } = p;
   const built = useMemo(() => sequencePrompt(series, p.ep, sc, seq), [series, p.ep, sc, seq]);
   const [show, setShow] = useState(false);
@@ -95,6 +99,15 @@ function SequenceCard(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
         </h4>
         <span className={`pill ${built.designed ? "pill-ok" : ""}`}>{built.designed ? "연기 설계됨" : "연기 설계 전"}</span>
         <span className="flex-1" />
+        <AiButton
+          kind="ep_acting"
+          small
+          label={built.designed ? "이 시퀀스 다시 설계" : "이 시퀀스 설계"}
+          input={{ sceneIds: [sc.id], seqId: seq.id }}
+          disabled={p.busy}
+          match={(j) => (j.input as PlanInputT | null)?.seqId === seq.id}
+          confirm={seq.shots.some(hasActing) ? "이 시퀀스의 연기 설계를 새로 쓴 것으로 바꿉니다. 지금 내용은 버전 기록에 남습니다. 계속할까요?" : undefined}
+        />
         {canEdit && seq.first > 0 && sc.shots[seq.first].seqBreak && (
           <button className="btn btn-sm" title="이 시퀀스를 앞 시퀀스에 붙입니다(길이가 넘으면 자동으로 다시 나뉩니다)" onClick={() => patchShot(seq.id, (sh) => ({ ...sh, seqBreak: false }))}>앞 시퀀스에 붙이기</button>
         )}

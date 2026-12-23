@@ -67,9 +67,11 @@ export const PlanInput = z.object({
   sceneIds: z.array(z.string().max(64)).max(40).optional(),
   /** ep_script: write the scenes anew even when the team gave a script (otherwise a given script is moved in as it is) */
   fresh: z.boolean().optional(),
+  /** ep_acting: only the sequences that have no acting yet */
+  open: z.boolean().optional(),
   /** sx_char_look: whose reference pictures to read */
   characterId: z.string().max(64).optional(),
-  /** ep_review: the sequence and its take, and the stills taken from the clip (shot = number in the scene, at = seconds in the clip) */
+  /** ep_acting: this sequence alone. ep_review: the sequence and its take, and the stills taken from the clip (shot = number in the scene, at = seconds in the clip) */
   seqId: z.string().max(64).optional(),
   takeId: z.string().max(64).optional(),
   frames: z.array(z.object({ assetId: z.string().max(64), shot: z.number().int().min(1).max(200), at: z.number().min(0).max(120) })).max(12).optional(),
@@ -679,19 +681,6 @@ export function nextShotBatch(d: EpisodeData): string[] {
     if (out.length && (sec + sc.seconds > 120 || out.length >= 4)) break;
     out.push(sc.id);
     sec += sc.seconds;
-  }
-  return out;
-}
-
-/** Scenes whose acting is designed in one request: about ninety seconds of screen time, at most three scenes. */
-export function nextActingBatch(d: EpisodeData): string[] {
-  const out: string[] = [];
-  let sec = 0;
-  for (const sc of d.scenes.filter((x) => x.shots.length && x.shots.some((sh) => !sh.acting.cast.length && !sh.acting.en.trim()))) {
-    const len = sc.shots.reduce((t, sh) => t + sh.seconds, 0);
-    if (out.length && (sec + len > 90 || out.length >= 3)) break;
-    out.push(sc.id);
-    sec += len;
   }
   return out;
 }

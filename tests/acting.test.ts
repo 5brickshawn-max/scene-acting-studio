@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { BREATH_BLINK, CHANGE_DEF, MOVING_HOLDS, STUDIO_CONSTRAINTS, SEQ_MAX_SECONDS, sequencePrompt, sequencesOf, shotSpeechSeconds, speechSeconds } from "@/lib/series/acting";
 import { approveEpStage, createEpisode, createSeries, editEpStage, epStageIssues, epStageStatus, parseEpisode, seriesBasis, type EpisodeData, type SeriesData } from "@/lib/series/model";
-import { applyEpisodeJob, applySeriesJob, nextActingBatch, PLAN_OUT } from "@/lib/series/jobs";
+import { actingParts, mergeActing, openSequences, settleAll } from "@/lib/series/acting-parts";
+import { episodeRequest } from "@/lib/series/run";
+import { applyEpisodeJob, applySeriesJob, PLAN_OUT } from "@/lib/series/jobs";
 
 function setup(): { series: SeriesData; ep: EpisodeData } {
   let series = createSeries("하나와 몰리", "series", { episodeCount: 1, episodeSeconds: 30 });
@@ -42,6 +44,45 @@ const acting = {
   }],
 };
 
+describe("연기 설계, a request per sequence", () => {
+  it("asks for one sequence, the open ones, or the whole scene", () => {
+    const { series, ep } = setup();
+    const id = ep.scenes[0].id;
+    expect(actingParts(ep, { sceneIds: [id] }).map((p) => [p.no, p.first, p.shots])).toEqual([[1, 1, [1, 2, 3]], [2, 4, [4]]]);
+    const d = applyEpisodeJob(ep, "ep_acting", acting, { sceneIds: [id] }, series);
+    expect(actingParts(d, { sceneIds: [id], open: true }).map((p) => p.no)).toEqual([2]);
+    expect(actingParts(d, { sceneIds: [id], seqId: d.scenes[0].shots[0].id }).map((p) => p.no)).toEqual([1]);
+    expect(actingParts(d, {})).toEqual([]);
+    const text = episodeRequest("ep_acting", d, 1, series, "", { sceneIds: [id] }, actingParts(d, { sceneIds: [id], open: true })[0]);
+    expect(text).toContain("시퀀스 2(쇼트 4)의 연기만");
+    expect(text).toContain("이미 설계한 연기: 아빠가 놀라 부른다.");
+    expect(text.match(/← 이번에 설계할 시퀀스/g)).toHaveLength(1);
+  });
+
+  it("keeps what came back and names what did not; an answer cannot write outside its sequence", () => {
+    const { series, ep } = setup();
+    const parts = actingParts(ep, { sceneIds: [ep.scenes[0].id] });
+    const half = mergeActing(parts, [acting as never, null]);
+    expect(half.summary).toContain("시퀀스 2의 연기는 이번에 쓰지 못했습니다");
+    expect(openSequences(applyEpisodeJob(ep, "ep_acting", half, { sceneIds: [ep.scenes[0].id] }, series).scenes[0])).toHaveLength(1);
+    expect(mergeActing([parts[1]], [acting as never]).scenes).toEqual([]);
+  });
+
+  it("runs a few at a time and goes on past a failure", async () => {
+    let now = 0;
+    let most = 0;
+    const r = await settleAll([1, 2, 3, 4, 5], 2, async (n) => {
+      most = Math.max(most, ++now);
+      await new Promise((f) => setTimeout(f, 2));
+      now--;
+      if (n === 2) throw new Error("x");
+      return n;
+    });
+    expect(most).toBe(2);
+    expect(r.map((x) => x.status === "fulfilled")).toEqual([true, false, true, true, true]);
+  });
+});
+
 describe("연기·영상 프롬프트", () => {
   it("counts a line's pauses and tells when it will not fit its shot", () => {
     expect(speechSeconds("토끼를 봤어!")).toBe(1.1);
@@ -67,7 +108,6 @@ describe("연기·영상 프롬프트", () => {
   it("the acting answer goes onto the shots and the sequences it names; unknown people are dropped", () => {
     expect(PLAN_OUT.ep_acting.safeParse(acting).success).toBe(true);
     const { series, ep } = setup();
-    expect(nextActingBatch(ep)).toEqual([ep.scenes[0].id]);
     const d = applyEpisodeJob(ep, "ep_acting", acting, { sceneIds: [ep.scenes[0].id] }, series);
     const sc = d.scenes[0];
     expect(sc.shots[0].acting.cast).toHaveLength(1);
@@ -76,7 +116,7 @@ describe("연기·영상 프롬프트", () => {
     expect(sc.shots[3].acting.cast).toEqual([]);
     expect(sc.seqs[sc.shots[0].id].scene).toContain("birth of her dare");
     // the last shot is still without acting
-    expect(nextActingBatch(d)).toEqual([sc.id]);
+    expect(openSequences(sc).map((q) => q.first)).toEqual([3]);
     expect(parseEpisode(JSON.parse(JSON.stringify(d)))).toEqual(d);
   });
 
