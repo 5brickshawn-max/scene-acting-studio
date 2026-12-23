@@ -6,12 +6,14 @@
  */
 import { useMemo, useState } from "react";
 import { FORMAT_ASPECT, MAX_KEYS, MAX_TAKES, NO_CLIP, REVIEW_LABEL, fmtSeconds, pickedClips, sceneHeading, sceneSeqIds, shotCode, textMark, type EpisodeData, type Scene, type SeriesData, type Take } from "@/lib/series/model";
-import { keyframePrompt, reviewTimes, sequencePrompt, sequencesOf, type Sequence } from "@/lib/series/acting";
+import { reviewTimes, sequencesOf, type Sequence } from "@/lib/series/acting";
 import { actorsOf, aspectOf, sceneBoards } from "@/lib/series/board";
 import { uploadAsset } from "@/lib/upload";
+import { drawable, heightOf, sizeItems } from "@/lib/series/sizes";
 import { captureFrames } from "./reel";
+import { uploadLineup } from "./lineup";
 import { IMAGE_MODELS, VIDEO_MODELS } from "@/lib/higgsfield/models";
-import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, sendsVoices, seriesResolution, seriesResolutions, seriesVideoModel, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
+import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, seriesResolution, seriesResolutions, seriesVideoModel, keyRequest, videoRequest, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
 import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
@@ -19,7 +21,7 @@ import { GenBox, seriesModel, useMissingAssets } from "./visual";
 
 type EpDoc = Doc<EpisodeData, "scenes" | "script" | "shots" | "acting" | "video" | "edit" | "board">;
 const active = (j: JobView) => j.status === "queued" || j.status === "running";
-const REF_KIND = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
+const REF_KIND = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상", size: "크기 비교" } as const;
 const inputOf = (j: JobView) => (j.input ?? {}) as { sceneId?: string; seqId?: string };
 
 export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) {
@@ -28,14 +30,15 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
   const model = seriesVideoModel(d.videoModel);
   const vm = VIDEO_MODELS[model];
   const resolution = seriesResolution(vm, d.videoRes);
-  const voices = sendsVoices(d, model);
+  const sizes = useMemo(() => sizeItems(series), [series]);
+  const lineups = useLineups(series, d, model);
   const picked = useMemo(() => pickedClips(d), [d]);
   const total = d.scenes.reduce((t, sc) => t + sceneSeqIds(sc).length, 0);
   const running = jobs.jobs.filter((j) => j.kind === "hf_sx_video" && active(j)).length;
   // every clip the document points at, and the pictures the prompts go with
   const ids = useMemo(() => {
     const clips = d.scenes.flatMap((sc) => Object.values(sc.clips).flatMap((c) => [...c.takes.map((t) => t.assetId), ...c.keys]));
-    const pics = [...series.characters.flatMap((c) => [c.sheetAssetId || c.imageAssetId, ...c.looks.map((l) => l.sheetAssetId)]), ...series.assets.map((a) => a.imageAssetId)].filter(Boolean);
+    const pics = [...series.characters.flatMap((c) => [c.sheetAssetId || c.imageAssetId, ...c.looks.map((l) => l.sheetAssetId)]), ...series.assets.map((a) => a.imageAssetId), ...sizeItems(series).filter(drawable).map((i) => i.assetId)].filter(Boolean);
     return [...new Set([...clips, ...pics])];
   }, [d, series]);
   useMissingAssets(ids);
@@ -83,6 +86,17 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
             </span>
           </label>
         )}
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={d.sendSizes} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, sendSizes: e.target.checked }))} />
+          <span>
+            <b>크기 비교표 함께 보내기</b>
+            <span className="block text-[13px] text-muted">
+              {sizes.filter((i) => i.cm > 0).length < 2
+                ? "작품의 캐릭터 단계 맨 아래 ‘크기 비교표’에서 두 명 이상의 키를 적으면 보낼 수 있습니다."
+                : `둘 이상 나오는 시퀀스에 그 인물들의 키 비율을 글로 보내고, 전신을 고른 인물이 둘 이상이면 비교표 그림도 붙입니다(전신을 고른 대상 ${sizes.filter(drawable).length}개). 참고 그림 자리가 없으면 글만 보냅니다.`}
+            </span>
+          </span>
+        </label>
         <p className="text-[13px] text-muted">
           만들기 전에 크레딧을 먼저 보여 주고, ‘생성’을 눌러야 씁니다. 낮은 해상도로 연기와 컷을 확인한 뒤 높은 해상도로 다시 만드는 것이 크레딧을 아낍니다(같은 프롬프트라도 테이크마다 연기가 달라집니다).
         </p>
@@ -104,13 +118,14 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
                     what="영상"
                     label={`테이크 없는 시퀀스 ${empty.length}개 한꺼번에 만들기`}
                     spec={{ target: "sx_video", model, resolution, sceneId: sc.id, seqIds: empty.map((q) => q.id) }}
+                    prepare={() => lineups(sc, empty)}
                     match={(j) => j.kind === "hf_sx_video" && inputOf(j).sceneId === sc.id}
                   />
                 )}
               </div>
               <ol className="space-y-3">
                 {seqs.map((q, n) => (
-                  <SequenceClip key={q.id} series={series} ep={d} sc={sc} sceneIndex={i} seq={q} no={n + 1} model={model} resolution={resolution} voices={voices} canEdit={canEdit} setScene={(fn) => setScene(sc.id, fn)} />
+                  <SequenceClip key={q.id} series={series} ep={d} sc={sc} sceneIndex={i} seq={q} no={n + 1} model={model} resolution={resolution} canEdit={canEdit} setScene={(fn) => setScene(sc.id, fn)} />
                 ))}
               </ol>
               {old.length > 0 && (
@@ -139,6 +154,19 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
       </ol>
     </>
   );
+}
+
+/** Before clips are generated: the size chart of each sequence that takes one, drawn and stored. */
+function useLineups(series: SeriesData, ep: EpisodeData, model: SeriesVideoModel) {
+  const { assets, workspaceId, projectId } = usePlan();
+  return async (sc: Scene, seqs: Sequence[]): Promise<Record<string, unknown>> => {
+    const lineups: Record<string, string> = {};
+    for (const q of seqs) {
+      const { chart } = videoRequest(series, ep, sc, q, model);
+      if (chart.length) lineups[q.id] = await uploadLineup(chart, assets, { workspaceId, projectId });
+    }
+    return Object.keys(lineups).length ? { lineups } : {};
+  };
 }
 
 /** What the AI review said about a take. */
@@ -219,7 +247,7 @@ function EpisodeReel({ d, picked, total }: { d: EpisodeData; picked: ReturnType<
   );
 }
 
-function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; sceneIndex: number; seq: Sequence; no: number; model: SeriesVideoModel; resolution: string; voices: boolean; canEdit: boolean; setScene: (fn: (sc: Scene) => Scene) => void }) {
+function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; sceneIndex: number; seq: Sequence; no: number; model: SeriesVideoModel; resolution: string; canEdit: boolean; setScene: (fn: (sc: Scene) => Scene) => void }) {
   const { series, sc, seq, canEdit, model } = p;
   const { assets, jobs, ask, workspaceId, projectId } = usePlan();
   const [reviewing, setReviewing] = useState<string | null>(null);
@@ -245,8 +273,8 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
     setReviewing(null);
   }
   const clip = sc.clips[seq.id] ?? NO_CLIP;
-  const key = clip.key ? keyMode(model) : undefined;
-  const built = useMemo(() => sequencePrompt(series, p.ep, sc, seq, { voices: p.voices, key }), [series, p.ep, sc, seq, p.voices, key]);
+  const { built, chart } = useMemo(() => videoRequest(series, p.ep, sc, seq, model), [series, p.ep, sc, seq, model]);
+  const lineups = useLineups(series, p.ep, model);
   const mark = useMemo(() => textMark(built.prompt), [built.prompt]);
   const [show, setShow] = useState(false);
   const vm = VIDEO_MODELS[model];
@@ -277,9 +305,9 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
         {built.refs.map((r) => {
           const a = assets.get(r.assetId);
           return (
-            <span key={r.n} className="pill !pl-1 gap-1.5" title={`${REF_KIND[r.kind]} ${r.name}`}>
+            <span key={r.n} className="pill !pl-1 gap-1.5" title={r.kind === "size" ? `크기 비교표: ${chart.map((i) => `${i.name} ${i.cm}cm`).join(", ")} — 생성할 때 그려서 붙입니다` : `${REF_KIND[r.kind]} ${r.name}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {a ? <img src={a.previewUrl} alt="" className="size-7 rounded object-cover bg-[#f1f4ec]" loading="lazy" /> : <span className="size-7 rounded bg-[#f1f4ec]" />}
+              {a ? <img src={a.previewUrl} alt="" className="size-7 rounded object-cover bg-[#f1f4ec]" loading="lazy" /> : <span className="size-7 rounded bg-[#f1f4ec] grid place-items-center">{r.kind === "size" ? "📏" : ""}</span>}
               {r.n}. {r.name}
             </span>
           );
@@ -309,6 +337,8 @@ function SequenceClip(p: { series: SeriesData; ep: EpisodeData; sc: Scene; scene
         primary={!clip.takes.length}
         label={clip.takes.length ? "테이크 더 만들기" : "이 시퀀스 영상 만들기"}
         spec={{ target: "sx_video", model, resolution: p.resolution, sceneId: sc.id, seqIds: [seq.id] }}
+        prepare={() => lineups(sc, [seq])}
+        extraRefs={chart.length ? 1 : 0}
         match={(j) => j.kind === "hf_sx_video" && inputOf(j).seqId === seq.id}
         disabled={tooMany || full}
         reason={full ? `테이크는 시퀀스마다 ${MAX_TAKES}개까지 둡니다. 쓰지 않는 테이크를 목록에서 뺀 뒤 만드세요.` : `참고 그림이 ${vm.label}이(가) 받는 ${MAX_VIDEO_REFS[model]}장을 넘습니다. 시퀀스를 나누거나 쇼트의 소품을 줄이세요.`}
@@ -380,12 +410,16 @@ function KeyFrames(p: { series: SeriesData; ep: EpisodeData; sc: Scene; seq: Seq
   const imageModel = seriesModel(ep.keyModel || series.style.model);
   const hasBoard = Boolean(seq.shots[0].characterIds.length);
   const withLayout = layout && hasBoard;
-  const built = useMemo(() => keyframePrompt(series, ep, sc, seq, { layout: withLayout }), [series, ep, sc, seq, withLayout]);
-  /** the 콘티 of the first shot, drawn here and uploaded, for the composition */
+  const { built, chart } = useMemo(() => keyRequest(series, ep, sc, seq, imageModel, withLayout), [series, ep, sc, seq, imageModel, withLayout]);
   async function prepare(): Promise<Record<string, unknown>> {
+    const layout = await drawLayout();
+    return chart.length ? { ...layout, lineupAssetId: await uploadLineup(chart, assets, { workspaceId, projectId }) } : layout;
+  }
+  /** the 콘티 of the first shot, drawn here and uploaded, for the composition */
+  async function drawLayout(): Promise<Record<string, unknown>> {
     if (!withLayout) return {};
     const aspect = aspectOf(FORMAT_ASPECT[series.format]);
-    const cast = series.characters.map((c) => ({ id: c.id, name: c.name.trim(), text: `${c.intro} ${c.appearance}`, wears: c.costume }));
+    const cast = series.characters.map((c) => ({ id: c.id, name: c.name.trim(), text: `${c.intro} ${c.appearance}`, wears: c.costume, cm: heightOf(series, c.id) }));
     const at = sc.shots.findIndex((sh) => sh.id === seq.shots[0].id);
     const b = sceneBoards(sc.shots, cast, ep.dummies, aspect)[at]?.board;
     if (!b) return {};
@@ -426,6 +460,7 @@ function KeyFrames(p: { series: SeriesData; ep: EpisodeData; sc: Scene; seq: Seq
             spec={{ target: "sx_key", model: imageModel, sceneId: sc.id, seqId: seq.id }}
             match={(j) => j.kind === "hf_sx_key" && inputOf(j).seqId === seq.id}
             prepare={prepare}
+            extraRefs={(withLayout ? 1 : 0) + (chart.length ? 1 : 0)}
             disabled={full}
             reason={`첫 프레임 후보는 시퀀스마다 ${MAX_KEYS}장까지 둡니다. 쓰지 않는 그림을 뺀 뒤 그리세요.`}
           />

@@ -9,6 +9,7 @@
  * uploaded scenario text, written once — kept out of the series so every save does not copy it).
  */
 import { z } from "zod";
+import { SizesSchema } from "./sizes";
 import { BoardSchema, DummySchema, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES } from "./board";
 
 export const FORMATS = ["shorts", "series"] as const;
@@ -244,6 +245,8 @@ export const SeriesSchema = z.object({
   characters: z.array(CharacterSchema).max(40).default([]),
   /** 애셋 (not a stage: a library that grows with the scripts) */
   assets: z.array(AssetItemSchema).max(MAX_ASSET_ITEMS).default([]),
+  /** 크기 비교: heights and full figures (tuned at any time: no stage is built on it) */
+  sizes: SizesSchema.default({ of: {}, lineupAssetId: "" }),
   /** per stage: the fingerprint of everything before it at the moment it was approved ("" = not approved) */
   approved: ApprovedSchema.default(() => ApprovedSchema.parse({})),
 });
@@ -270,7 +273,7 @@ export const episodeNumber = (d: SeriesData, index = 0) => (isSingle(d) ? d.work
  */
 export function nextEpisode(from: SeriesData, rootId: string, number: number, copy: boolean): SeriesData {
   // the story is this episode's own; what a work's episodes have in common is what the copy carries
-  const base = { schema: "series", title: from.title, format: from.format, genre: from.genre, audience: from.audience, ...(copy ? { world: from.world, style: from.style, characters: from.characters, assets: from.assets } : {}) };
+  const base = { schema: "series", title: from.title, format: from.format, genre: from.genre, audience: from.audience, ...(copy ? { world: from.world, style: from.style, characters: from.characters, assets: from.assets, sizes: from.sizes } : {}) };
   return SeriesSchema.parse({ ...base, episodeCount: 1, episodeSeconds: from.episodeSeconds, work: { id: rootId, number } });
 }
 
@@ -663,6 +666,8 @@ export const EpisodeSchema = z.object({
   keyModel: s(40),
   /** send each speaking character's voice sample along with the clip (models that take audio references) */
   videoVoices: z.boolean().default(false),
+  /** send how tall the characters are next to each other (the chart and the sentence) with clips and first frames */
+  sendSizes: z.boolean().default(true),
   /** how each character is drawn as a dummy in the 콘티 (by character id) */
   dummies: z.record(z.string().max(64), DummySchema).default({}),
 });
@@ -981,6 +986,8 @@ export function seriesAssetIds(d: SeriesData): string[] {
         ...d.style.candidates,
         ...d.characters.flatMap((c) => [...c.refAssetIds, c.imageAssetId, c.sheetAssetId, ...c.images, c.voiceSampleAssetId, ...c.looks.flatMap((l) => [...l.refAssetIds, l.sheetAssetId, ...l.images])]),
         ...d.assets.flatMap((a) => [...a.refAssetIds, a.imageAssetId, ...a.images]),
+        d.sizes.lineupAssetId,
+        ...Object.values(d.sizes.of).map((x) => x.assetId),
       ].filter(Boolean),
     ),
   ];

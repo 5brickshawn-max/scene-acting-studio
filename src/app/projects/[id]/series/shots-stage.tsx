@@ -44,6 +44,7 @@ import {
   type Prop,
   type ShotMove,
 } from "@/lib/series/board";
+import { heightOf } from "@/lib/series/sizes";
 import { nextShotBatch } from "@/lib/series/jobs";
 import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
@@ -64,7 +65,7 @@ function move<T>(arr: T[], i: number, by: number): T[] {
 const cache = new Map<string, string>();
 /** The picture of each board, drawn in the browser once and kept. */
 function useThumbs(on: boolean, boards: Board[], set: Prop[], cast: CastEntry[], dummies: Dummies, aspect: number) {
-  const keys = useMemo(() => boards.map((b) => JSON.stringify([b, set, b.figs.map((f) => dummies[f.id] ?? null), cast.map((c) => [c.id, c.name, c.text, c.wears]), aspect])), [boards, set, cast, dummies, aspect]);
+  const keys = useMemo(() => boards.map((b) => JSON.stringify([b, set, b.figs.map((f) => dummies[f.id] ?? null), cast.map((c) => [c.id, c.name, c.text, c.wears, c.cm]), aspect])), [boards, set, cast, dummies, aspect]);
   const [, bump] = useState(0);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -120,7 +121,7 @@ export function ShotsStage({ doc, series, chain, setChain }: { doc: EpDoc; serie
   const [conti, setConti] = useState(true);
   const [open, setOpen] = useState<{ sceneId: string; shotId: string } | null>(null);
   const looks = useMemo(() => new Map(series.characters.filter((c) => c.looks.length).map((c) => [c.id, c.looks])), [series.characters]);
-  const cast = useMemo<CastEntry[]>(() => series.characters.filter((c) => c.name.trim()).map((c) => ({ id: c.id, name: c.name.trim(), text: `${c.intro} ${c.appearance}`, wears: c.costume })), [series.characters]);
+  const cast = useMemo<CastEntry[]>(() => series.characters.filter((c) => c.name.trim()).map((c) => ({ id: c.id, name: c.name.trim(), text: `${c.intro} ${c.appearance}`, wears: c.costume, cm: heightOf(series, c.id) })), [series]);
   const props = useMemo(() => series.assets.filter((a) => a.kind !== "location"), [series.assets]);
   const aspect = aspectOf(FORMAT_ASPECT[series.format]);
   const todo = nextShotBatch(d).length ? d.scenes.filter((sc) => sc.blocks.length && !sc.shots.length).length : 0;

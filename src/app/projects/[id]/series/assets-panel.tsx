@@ -22,7 +22,7 @@ const KIND_HELP: Record<AssetKindSx, string> = {
 };
 
 /** 내 이미지 올리기: one picture, picked or dropped, becomes the item's picture. */
-function UploadPicture({ onDone, label, className }: { onDone: (id: string) => void; label: string; className?: string }) {
+export function UploadPicture({ onDone, label, className }: { onDone: (id: string) => void; label: string; className?: string }) {
   const { workspaceId, projectId, addAsset } = usePlan();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

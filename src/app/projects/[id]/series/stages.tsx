@@ -32,6 +32,7 @@ import { IMAGE_MODELS } from "@/lib/higgsfield/models";
 import { AiButton, LineList, StageShell, TextField, usePlan } from "./shared";
 import { GenBox, RefImages, Thumb, VoicePicker, seriesModel } from "./visual";
 import { CharacterLooks } from "./looks";
+import { SizesPanel } from "./sizes-panel";
 
 /** "settings": the episode count and length — changed at any time, re-opening no stage */
 export type SeriesDoc = Doc<SeriesData, Stage | "settings">;
@@ -691,6 +692,7 @@ export function CharactersStage({ doc, go, tab: firstTab }: P & { tab?: CastTab 
               + 인물 더하기
             </button>
           )}
+          <SizesPanel doc={doc} />
         </>
       )}
       <div>

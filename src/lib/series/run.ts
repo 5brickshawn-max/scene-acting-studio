@@ -22,6 +22,7 @@ import {
   type SeriesData,
 } from "./model";
 import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
+import { sizeItems } from "./sizes";
 import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencePrompt, sequencesOf, shotLines, speechSeconds } from "./acting";
 import { SIZE_LABEL } from "./board";
 import { changedLines, correctionRequest, sceneHeadings, scenesCorrection, type SceneHeading, type ScriptOut } from "./verbatim";
@@ -127,6 +128,15 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
       } 한국어 설명과, 그림 모델에 그대로 보낼 영어 스타일 프롬프트를 함께 쓰세요.${note(input)}`;
     case "sx_world_look":
       return `${seriesContext(d, "world")}\n\n위 참고 그림은 팀이 이 작품의 세계를 위해 모은 것입니다(의상·건축·거리·소품). 그림에 보이는 것을 읽어 세계관의 ‘모습’ 칸을 다시 쓰세요: 의상·머리, 건축·거리, 소품·탈것을 색·재질·모양까지. 지금의 ‘모습’에 적힌 것 가운데 그림과 어긋나지 않는 내용은 살리고, 그림과 다른 내용은 그림 쪽으로 고칩니다. 그림에 없는 것을 지어내지 마세요.${note(input)}`;
+    case "sx_heights": {
+      const all = sizeItems(d);
+      if (!all.length) throw new Error("캐릭터가 없습니다. 먼저 캐릭터를 만드세요.");
+      return `${seriesContext(d, "characters")}\n\n[키를 정할 대상]\n${list(all.map((i) => {
+        const c = d.characters.find((k) => k.id === i.characterId)!;
+        const form = c.looks.find((l) => l.id === i.formId);
+        return `${c.name.trim()}${form ? ` / 변신 형태 ‘${form.name.trim()}’: ${form.description.trim()}` : ""}${i.cm ? ` — 이미 정함: ${i.cm}cm` : ""}`;
+      }))}\n\n캐릭터마다, 그리고 변신 형태마다 키(cm)를 정하세요. 이 숫자로 크기 비교표를 만들고, 영상에서 인물끼리의 크기를 맞춥니다.\n- 원고나 외형 글에 키나 크기가 적혀 있으면 그대로 따릅니다.\n- 없으면 나이, 체형, 종족, 이야기 속 묘사로 짐작합니다. 인물끼리의 비율이 중요합니다.\n- 이미 정한 키는 바꾸지 말고, 나머지를 그 키에 어울리게 정합니다.\n- 위 대상 전부에 대해 하나씩 냅니다.${note(input)}`;
+    }
     case "sx_char_look": {
       const c = d.characters.find((x) => x.id === input.characterId);
       return `${seriesContext(d, "plan")}\n\n[읽을 캐릭터]\n${c?.name} (${c ? ROLE_LABEL[c.role] : ""}) — ${c?.intro}\n지금의 외형: ${c?.appearance || "(없음)"}\n지금의 의상: ${c?.costume || "(없음)"}\n\n위 그림은 이 캐릭터의 참고 그림입니다. 그림에 보이는 대로 외형과 기본 의상을 쓰세요 — 다른 사람이 이 글만 읽고도 같은 인물을 그릴 수 있게 체형·등신, 얼굴, 머리 모양과 색, 피부색, 옷의 종류·색·무늬, 장신구를 구체적으로. 그림과 지금의 글이 다르면 그림이 기준입니다. 그림에 보이지 않는 것은 지금의 글에서 가져오되 지어내지 않습니다.${note(input)}`;
@@ -304,7 +314,7 @@ export function reviewRequest(ep: EpisodeData, series: SeriesData, input: PlanIn
   if (!frames.length) throw new Error("테이크에서 뽑은 장면이 없습니다. 다시 시도하세요.");
   const built = sequencePrompt(series, ep, sc, seq);
   const name = new Map(series.characters.map((c) => [c.id, c.name.trim()]));
-  const kind = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상" } as const;
+  const kind = { key: "첫 프레임", character: "캐릭터", location: "장소", prop: "소품", costume: "의상", size: "크기 비교표" } as const;
   const items = [
     ...built.refs.map((r) => ({ assetId: r.assetId, label: `[참고 그림 ${r.n} — ${kind[r.kind]} ${r.name}: 영상은 이 그림대로여야 합니다]` })),
     ...frames.map((f) => ({ assetId: f.assetId, label: `[테이크의 장면 — 쇼트 ${f.shot}, 영상의 ${f.at}초]` })),
@@ -319,7 +329,9 @@ export function reviewRequest(ep: EpisodeData, series: SeriesData, input: PlanIn
       return `쇼트 ${no} (${at}): ${SIZE_LABEL[sh.size]} · ${ANGLE_LABEL[sh.angle]} · ${MOVE_LABEL[sh.move]}\n  화면에 있어야 하는 인물: ${sh.characterIds.map((id) => name.get(id)).filter(Boolean).join(", ") || "없음"}\n  설명: ${sh.description}${sh.acting.ko ? `\n  연기: ${sh.acting.ko}` : ""}${said.length ? `\n  대사하는 인물: ${[...new Set(said.map((b) => b.character))].join(", ")}` : ""}`;
     })
     .join("\n");
-  const text = `[작품]\n${series.title} · ${FORMAT_LABEL[series.format]} · 화면비 ${FORMAT_ASPECT[series.format]}${series.style.description ? `\n화풍: ${series.style.description}` : ""}\n\n[이 시퀀스의 쇼트 목록 — 영상은 이대로 만들어져야 합니다]\n${sceneHeading(sc, sceneIndex)}\n${shots}\n\n위의 '테이크의 장면'은 AI 영상 모델이 이 시퀀스를 만든 영상(${take.seconds}초)에서 뽑은 정지 화면입니다. 당신은 검수 담당입니다. 쇼트마다 다음을 확인하세요.\n- 인물: 참고 그림과 같은 사람인가(얼굴, 머리, 의상, 몸의 비율). 화면에 있어야 하는 인물만 있는가. 인물이 서로 섞이거나 둘로 늘지 않았는가.\n- 쇼트 설정: 사이즈와 앵글이 목록과 같은가.\n- 내용: 설명과 연기에 적힌 자세·동작·표정이 정지 화면에서 보이는가.\n- 장소·소품: 참고 그림의 장소이고, 소품이 그 모양인가.\n- 결함: 뭉개진 얼굴이나 손, 손가락·팔다리 수, 화면 속 글자·자막·로고·워터마크, 참고 그림(시트의 여러 포즈, 흰 배경)이 화면에 그대로 나옴.\n- 컷: 장면의 시간에 그 쇼트가 아니라 앞뒤 쇼트의 내용이 보이면 컷이 제때 바뀌지 않은 것입니다.\n- 이어짐: 쇼트 사이에 의상, 머리, 소품, 좌우 위치가 바뀌지 않았는가.\n\n정지 화면으로 알 수 없는 것(소리, 대사, 입 모양, 움직임의 매끄러움, 카메라 움직임)은 판단하지 말고 언급하지도 마세요. 화풍의 작은 차이나 취향의 문제는 문제로 세지 않습니다. 장면이 없는 쇼트는 shots에 넣지 마세요.${note(input)}`;
+  const heights = built.sizes.filter((i) => i.cm > 0);
+  const sizes = heights.length > 1 ? `\n- 크기: 인물끼리의 키가 맞는가(${heights.map((i) => `${i.name} ${i.cm}cm`).join(", ")}). 같은 거리에 서 있을 때만 판단하고, 눈에 띄게 다를 때만 적으세요.` : "";
+  const text = `[작품]\n${series.title} · ${FORMAT_LABEL[series.format]} · 화면비 ${FORMAT_ASPECT[series.format]}${series.style.description ? `\n화풍: ${series.style.description}` : ""}\n\n[이 시퀀스의 쇼트 목록 — 영상은 이대로 만들어져야 합니다]\n${sceneHeading(sc, sceneIndex)}\n${shots}\n\n위의 '테이크의 장면'은 AI 영상 모델이 이 시퀀스를 만든 영상(${take.seconds}초)에서 뽑은 정지 화면입니다. 당신은 검수 담당입니다. 쇼트마다 다음을 확인하세요.\n- 인물: 참고 그림과 같은 사람인가(얼굴, 머리, 의상, 몸의 비율). 화면에 있어야 하는 인물만 있는가. 인물이 서로 섞이거나 둘로 늘지 않았는가.${sizes}\n- 쇼트 설정: 사이즈와 앵글이 목록과 같은가.\n- 내용: 설명과 연기에 적힌 자세·동작·표정이 정지 화면에서 보이는가.\n- 장소·소품: 참고 그림의 장소이고, 소품이 그 모양인가.\n- 결함: 뭉개진 얼굴이나 손, 손가락·팔다리 수, 화면 속 글자·자막·로고·워터마크, 참고 그림(시트의 여러 포즈, 흰 배경)이 화면에 그대로 나옴.\n- 컷: 장면의 시간에 그 쇼트가 아니라 앞뒤 쇼트의 내용이 보이면 컷이 제때 바뀌지 않은 것입니다.\n- 이어짐: 쇼트 사이에 의상, 머리, 소품, 좌우 위치가 바뀌지 않았는가.\n\n정지 화면으로 알 수 없는 것(소리, 대사, 입 모양, 움직임의 매끄러움, 카메라 움직임)은 판단하지 말고 언급하지도 마세요. 화풍의 작은 차이나 취향의 문제는 문제로 세지 않습니다. 장면이 없는 쇼트는 shots에 넣지 마세요.${note(input)}`;
   return { items, text };
 }
 

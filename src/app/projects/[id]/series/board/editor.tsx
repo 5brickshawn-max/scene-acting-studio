@@ -356,7 +356,11 @@ export function BoardEditor(props: {
                   </label>
                   <Slider label={`몸 방향 ${Math.round(selFig.rot)}°`} min={-180} max={180} value={selFig.rot} disabled={!canEdit} onChange={(v) => patchFig(selFig.id, { rot: v })} />
                   <Slider label={`고개 ${Math.round(selFig.head)}°`} min={-80} max={80} value={selFig.head} disabled={!canEdit} onChange={(v) => patchFig(selFig.id, { head: v })} />
-                  <Slider label={`크기 ×${selActor.scale.toFixed(2)}`} min={0.1} max={4} step={0.05} value={selActor.scale} disabled={!canEdit} onChange={(v) => setDummies((d) => ({ ...d, [selFig.id]: { ...dummyOf(selFig.id), scale: v } }))} />
+                  {cast.find((c) => c.id === selFig.id)?.cm ? (
+                    <p className="text-[13px] text-muted self-center">키 {cast.find((c) => c.id === selFig.id)!.cm}cm — 캐릭터 단계의 크기 비교표를 따릅니다.</p>
+                  ) : (
+                    <Slider label={`크기 ×${selActor.scale.toFixed(2)}`} min={0.1} max={4} step={0.05} value={selActor.scale} disabled={!canEdit} onChange={(v) => setDummies((d) => ({ ...d, [selFig.id]: { ...dummyOf(selFig.id), scale: v } }))} />
+                  )}
                   <Slider label={`떠 있는 높이 ${selFig.fly.toFixed(1)}m`} min={0} max={6} step={0.1} value={selFig.fly} disabled={!canEdit} onChange={(v) => patchFig(selFig.id, { fly: v })} />
                   {!cast.some((c) => c.id === selFig.id) && (
                     <label className="col-span-2">

@@ -178,6 +178,8 @@ export function GenBox(props: {
   what?: "그림" | "목소리" | "영상";
   /** run right before generating (not for the price): what it returns is added to the request */
   prepare?: () => Promise<Record<string, unknown>>;
+  /** pictures `prepare` will add (the price is asked before they exist) */
+  extraRefs?: number;
 }) {
   const { projectId, jobs, canEdit, flush } = usePlan();
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -247,7 +249,7 @@ export function GenBox(props: {
         <div className="notice notice-info space-y-2" role="group" aria-label="크레딧 확인">
           <p>
             <b>{fmtCredits(quote.credits)} 크레딧</b>을 씁니다 · {quote.model}
-            {quote.references ? ` · 참고 그림 ${quote.references}장` : ""} · 남은 크레딧 {fmtCredits(quote.balance)}
+            {quote.references + (props.extraRefs ?? 0) ? ` · 참고 그림 ${quote.references + (props.extraRefs ?? 0)}장` : ""} · 남은 크레딧 {fmtCredits(quote.balance)}
             {quote.workspace ? ` (${quote.workspace})` : ""}
           </p>
           {quote.credits !== null && quote.balance !== null && quote.credits > quote.balance && <p className="text-err">크레딧이 모자랍니다. Higgsfield에서 충전한 뒤 다시 시도하세요.</p>}

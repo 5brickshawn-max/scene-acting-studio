@@ -181,16 +181,18 @@ const tight = (a: { body: Body }, h: number, aspect: number) => (h <= 0.85 ? h :
 const loose = (a: { body: Body }, h: number, aspect: number) => (h <= 0.85 ? h : 0.85 + (h - 0.85) / slow(a, aspect));
 
 /** `text` tells the body (소개·외형); `wears` (기본 의상) is only drawn — a rabbit-eared hat makes no rabbit. */
-export type CastEntry = { id: string; name: string; text?: string; wears?: string };
+/** `cm`: the height set in the 크기 비교표 — the dummy stands exactly that tall, whatever its scale says. */
+export type CastEntry = { id: string; name: string; text?: string; wears?: string; cm?: number };
 /** Figures of a board, ready to draw: names and colours from the cast, bodies from the episode's dummies. */
 export function actorsOf(figs: Fig[], cast: CastEntry[], dummies: Dummies): Actor[] {
   return figs.map((f, i) => {
     const at = cast.findIndex((c) => c.id === f.id);
     const c = cast[at];
     const dm = dummies[f.id] ?? (c ? guessDummy(`${c.name} ${c.text ?? ""}`) : { body: "adult" as Body, scale: 1 });
+    const scale = c?.cm ? c.cm / 100 / (bodyOf(dm).h * bodyOf(dm).s) : dm.scale;
     const color = c ? DUMMY_COLORS[at % (DUMMY_COLORS.length - 1)] : DUMMY_COLORS[DUMMY_COLORS.length - 1];
     const style = dummyStyle(c?.name || f.name, c ? `${c.text ?? ""}. ${c.wears ?? ""}` : "", bodyOf(dm).kind, color);
-    return { ...f, label: c?.name || f.name || "엑스트라", color, style, body: dm.body, scale: dm.scale, pose: poseOf({ body: dm.body, pose: f.pose }), id: f.id || `x${i}` };
+    return { ...f, label: c?.name || f.name || "엑스트라", color, style, body: dm.body, scale, pose: poseOf({ body: dm.body, pose: f.pose }), id: f.id || `x${i}` };
   });
 }
 
