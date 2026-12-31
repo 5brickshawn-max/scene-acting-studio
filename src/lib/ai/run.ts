@@ -54,19 +54,33 @@ type JobRow = {
   based_on_version: number;
 };
 
-/** Load an asset image as a base64 block (uses the downscaled preview if present). */
-async function imageBlock(assetId: string | null | undefined, label: string, maxSide = 1568): Promise<Content> {
-  if (!assetId) return [];
+/** A stored picture's file (the downscaled preview if present), or null when it is no picture or cannot be read. */
+async function imageFile(assetId: string) {
   const sb = supabaseAdmin();
   const { data: asset } = await sb.from("assets").select("storage_path, mime, meta").eq("id", assetId).maybeSingle();
-  if (!asset) return [];
+  if (!asset) return null;
   const meta = (asset.meta ?? {}) as { previewPath?: string; previewMime?: string };
   const path = meta.previewPath ?? asset.storage_path;
-  let mime = meta.previewPath ? meta.previewMime ?? "image/jpeg" : asset.mime;
-  if (!mime.startsWith("image/")) return [];
+  const mime: string = meta.previewPath ? meta.previewMime ?? "image/jpeg" : asset.mime;
+  if (!mime.startsWith("image/")) return null;
   const { data: file, error } = await sb.storage.from("assets").download(path);
-  if (error || !file) return [];
-  let bytes = Buffer.from(await file.arrayBuffer());
+  if (error || !file) return null;
+  return { bytes: Buffer.from(await file.arrayBuffer()), mime };
+}
+
+/** A stored picture's pixels (RGBA), at most `side` long. */
+export async function imagePixels(assetId: string, side: number) {
+  const file = await imageFile(assetId);
+  if (!file) return null;
+  const { data, info } = await sharp(file.bytes).rotate().resize(side, side, { fit: "inside", withoutEnlargement: true }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { px: new Uint8ClampedArray(data), w: info.width, h: info.height };
+}
+
+/** Load an asset image as a base64 block. */
+async function imageBlock(assetId: string | null | undefined, label: string, maxSide = 1568): Promise<Content> {
+  const file = assetId ? await imageFile(assetId) : null;
+  if (!file) return [];
+  let { bytes, mime }: { bytes: Buffer; mime: string } = file;
   // Claude takes images up to 5 MB in jpeg/png/webp/gif; an original with no preview (a big PNG, a format the
   // browser could not preview) is shrunk here to a 1568 px long side, which is all the model uses anyway
   // background/mood references are read at a smaller size (fewer image tokens: a faster answer); characters keep full detail

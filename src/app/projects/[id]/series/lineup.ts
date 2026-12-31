@@ -5,6 +5,7 @@
  */
 import { uploadAsset } from "@/lib/upload";
 import type { AssetView } from "@/lib/types";
+import { eraseLines } from "@/lib/series/figures";
 import { backgroundMask, contentBounds, type CropBox, type SizeItem } from "@/lib/series/sizes";
 
 const pictures = new Map<string, Promise<ImageBitmap>>();
@@ -24,9 +25,32 @@ function picture(a: AssetView): Promise<ImageBitmap> {
   return p;
 }
 
+const cleaned = new Map<string, Promise<ImageBitmap | HTMLCanvasElement>>();
+/** The picture without the grid lines of a height chart (the picture itself when it has none). */
+function clean(a: AssetView): Promise<ImageBitmap | HTMLCanvasElement> {
+  let p = cleaned.get(a.id);
+  if (!p) {
+    p = picture(a).then((im) => {
+      const k = Math.min(1, 2400 / Math.max(im.width, im.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(im.width * k);
+      canvas.height = Math.round(im.height * k);
+      const g = canvas.getContext("2d", { willReadFrequently: true })!;
+      g.drawImage(im, 0, 0, canvas.width, canvas.height);
+      const data = g.getImageData(0, 0, canvas.width, canvas.height);
+      if (!eraseLines(data.data, canvas.width, canvas.height)) return im;
+      g.putImageData(data, 0, 0);
+      return canvas;
+    });
+    p.catch(() => cleaned.delete(a.id));
+    cleaned.set(a.id, p);
+  }
+  return p;
+}
+
 const MAX_CUT = 1000;
 async function crop(a: AssetView, [x, y, w, h]: CropBox) {
-  const im = await picture(a);
+  const im = await clean(a);
   const sw = Math.max(1, w * im.width), sh = Math.max(1, h * im.height);
   const k = Math.min(1, MAX_CUT / Math.max(sw, sh));
   const canvas = document.createElement("canvas");

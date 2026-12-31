@@ -4,7 +4,7 @@
  * The browser applies it to the document (lib/series/jobs.ts).
  */
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { callClaude, imageBlocks, CLAUDE_BUDGET_MS } from "@/lib/ai/run";
+import { callClaude, imageBlocks, imagePixels, CLAUDE_BUDGET_MS } from "@/lib/ai/run";
 import { aiErrorLog, aiErrorMessage } from "@/lib/ai/errors";
 import {
   FORMAT_ASPECT,
@@ -21,8 +21,9 @@ import {
   type EpisodeData,
   type SeriesData,
 } from "./model";
-import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob } from "./jobs";
-import { sizeItems } from "./sizes";
+import { PLAN_OUT, isPlanJob, type PlanInputT, type PlanJob, type PlanOut } from "./jobs";
+import { snapBoxes } from "./figures";
+import { sizeItems, type CropBox } from "./sizes";
 import { SERIES_ACTING_PRINCIPLES, SPEECH_RULE, sequencePrompt, sequencesOf, shotLines, speechSeconds } from "./acting";
 import { actingParts, mergeActing, settleAll, type ActingPart } from "./acting-parts";
 import { SIZE_LABEL } from "./board";
@@ -138,6 +139,17 @@ function seriesRequest(kind: PlanJob, d: SeriesData, src: string, input: PlanInp
         return `${c.name.trim()}${form ? ` / 변신 형태 ‘${form.name.trim()}’: ${form.description.trim()}` : ""}${i.cm ? ` — 이미 정함: ${i.cm}cm` : ""}`;
       }))}\n\n캐릭터마다, 그리고 변신 형태마다 키(cm)를 정하세요. 이 숫자로 크기 비교표를 만들고, 영상에서 인물끼리의 크기를 맞춥니다.\n- 원고나 외형 글에 키나 크기가 적혀 있으면 그대로 따릅니다.\n- 없으면 나이, 체형, 종족, 이야기 속 묘사로 짐작합니다. 인물끼리의 비율이 중요합니다.\n- 이미 정한 키는 바꾸지 말고, 나머지를 그 키에 어울리게 정합니다.\n- 위 대상 전부에 대해 하나씩 냅니다.${note(input)}`;
     }
+    case "sx_lineup": {
+      const all = sizeItems(d);
+      if (!all.length) throw new Error("캐릭터가 없습니다. 먼저 캐릭터를 만드세요.");
+      return `[비례도에서 찾을 대상 — 이름과 외형]\n${list(all.map((i) => {
+        const c = d.characters.find((k) => k.id === i.characterId)!;
+        const form = c.looks.find((l) => l.id === i.formId);
+        return form
+          ? `캐릭터 ‘${c.name.trim()}’의 변신 형태 ‘${form.name.trim()}’: ${form.description.trim().slice(0, 300) || "(설명 없음)"}${i.cm ? ` — 지금 키 ${i.cm}cm` : ""}`
+          : `캐릭터 ‘${c.name.trim()}’ (${ROLE_LABEL[c.role]}): ${`${c.intro.trim()} ${c.appearance.trim()} ${c.costume.trim()}`.trim().slice(0, 400) || "(설명 없음)"}${i.cm ? ` — 지금 키 ${i.cm}cm` : ""}`;
+      }))}\n\n맨 앞의 그림은 팀이 올린 비례도입니다: 인물들이 같은 축척으로 나란히 서 있습니다. 그 뒤의 그림들은 누가 누구인지 알아보라고 붙인 각 대상의 그림입니다.\n비례도에 선 인물 하나하나가 위 대상 가운데 누구인지 찾고, 몸이 차지하는 자리를 적으세요.\n- 비례도에 이름이 적혀 있으면 이름을 따르고, 없으면 대상의 그림과 외형으로 알아봅니다.\n- 자리는 머리끝(머리카락·귀 포함)부터 발끝까지, 몸 전체가 들어가게 잡습니다. 이름표, 숫자, 눈금선, 그림자는 넣지 않습니다.\n- 한 대상은 한 번만 적습니다. 비례도에 없는 대상은 적지 않습니다. 대상 목록에 없는 인물이나 누구인지 확실하지 않은 인물도 적지 않습니다.\n- 자리는 모두 맨 앞의 비례도 안에서의 위치입니다.${note(input)}`;
+    }
     case "sx_char_look": {
       const c = d.characters.find((x) => x.id === input.characterId);
       return `${seriesContext(d, "plan")}\n\n[읽을 캐릭터]\n${c?.name} (${c ? ROLE_LABEL[c.role] : ""}) — ${c?.intro}\n지금의 외형: ${c?.appearance || "(없음)"}\n지금의 의상: ${c?.costume || "(없음)"}\n\n위 그림은 이 캐릭터의 참고 그림입니다. 그림에 보이는 대로 외형과 기본 의상을 쓰세요 — 다른 사람이 이 글만 읽고도 같은 인물을 그릴 수 있게 체형·등신, 얼굴, 머리 모양과 색, 피부색, 옷의 종류·색·무늬, 장신구를 구체적으로. 그림과 지금의 글이 다르면 그림이 기준입니다. 그림에 보이지 않는 것은 지금의 글에서 가져오되 지어내지 않습니다.${note(input)}`;
@@ -200,6 +212,19 @@ function assetsRequest(d: SeriesData, eps: { number: number; data: EpisodeData }
   }\n\n이 작품에 필요한 애셋을 뽑으세요: 장소(location), 소품(prop), 의상(costume), 미술(art). 애셋마다 그림을 한 번 그려 두고 스토리보드와 영상에서 계속 다시 씁니다.\n- 장소: ${
     digest ? "씬 제목에 나온 장소를 빠짐없이, 이름은 씬 제목에 쓰인 그대로. 같은 장소가 실내·실외나 낮·밤으로 나뉘어도 하나로 냅니다(모습에 차이를 적음)." : "아직 쓴 회차가 없으니 시놉시스와 세계관에서 주 무대가 될 장소를 냅니다."
   }\n- 소품: 이야기에서 역할이 있고 두 번 이상 나오거나 클로즈업될 물건만(탈것 포함). 배경에 묻히는 물건은 내지 않습니다.\n- 의상: 캐릭터의 기본 의상과 캐릭터 목록의 ‘기본 모습 말고 나오는 모습’에 이미 있는 것은 내지 않습니다. 거기에 없는 갈아입는 옷(잠옷, 우비, 변장)만 냅니다.\n- 미술: 장소도 물건도 아닌, 화면에 얹는 그림 요소 — 상상·회상 풍선, 감정 표시(땀방울·하트·화난 표시), 화면에 뜨는 표지나 기호, 마법·빛 같은 효과 그림. 대본에 그렇게 적혀 있을 때만 내고, 없으면 내지 않습니다.\n모습은 세계관의 ‘모습’과 스타일에 어긋나지 않게, 그림으로 그릴 수 있게 구체적으로 쓰세요. 꼭 필요한 것만: 장소는 많아도 12곳, 소품은 12개 안쪽.${note(input)}`;
+}
+
+/** 비례도 읽기: the line-up, then a picture of everyone looked for on it. */
+export function lineupPictures(d: SeriesData) {
+  const row = d.sizes.lineupAssetId;
+  if (!row) throw new Error("올린 비례도가 없습니다. 비례도를 올린 뒤 다시 시도하세요.");
+  const people = sizeItems(d).flatMap((i) => {
+    const c = d.characters.find((k) => k.id === i.characterId)!;
+    const form = c.looks.find((l) => l.id === i.formId);
+    const assetId = form ? form.sheetAssetId || form.images[0] || form.refAssetIds[0] : c.sheetAssetId || c.imageAssetId || c.refAssetIds[0];
+    return assetId && assetId !== row ? [{ assetId, label: `[${form ? `‘${c.name.trim()}’의 변신 형태 ‘${form.name.trim()}’` : `‘${c.name.trim()}’`}의 그림 — 알아보는 데만 씀]` }] : [];
+  });
+  return { row: [{ assetId: row, label: "[비례도 — 자리를 적을 그림]" }], people: people.slice(0, 40) };
 }
 
 /** The pictures a job reads (labelled, in order). */
@@ -343,6 +368,21 @@ export function reviewRequest(ep: EpisodeData, series: SeriesData, input: PlanIn
   return { items, text };
 }
 
+/** The AI's boxes closed in on the figures, by the picture's own pixels (as they were when it cannot be read). */
+async function closeIn(assetId: string, o: PlanOut<"sx_lineup">): Promise<PlanOut<"sx_lineup">> {
+  try {
+    const im = await imagePixels(assetId, 1600);
+    if (!im) return o;
+    const part = (v: number) => Math.max(0, Math.min(1, v / 1000));
+    const boxes = o.figures.map((f): CropBox => [part(f.left), part(f.top), Math.max(0, part(f.right) - part(f.left)), Math.max(0, part(f.bottom) - part(f.top))]);
+    const snapped = snapBoxes(im.px, im.w, im.h, boxes);
+    return { ...o, figures: o.figures.map((f, i) => ({ ...f, left: snapped[i][0] * 1000, top: snapped[i][1] * 1000, right: (snapped[i][0] + snapped[i][2]) * 1000, bottom: (snapped[i][1] + snapped[i][3]) * 1000 })) };
+  } catch (e) {
+    console.error(`[ai] sx_lineup: the boxes were kept as the AI gave them: ${e instanceof Error ? e.message : String(e)}`);
+    return o;
+  }
+}
+
 export async function runPlanJob(jobId: string) {
   const sb = supabaseAdmin();
   const { data: job } = await sb.from("ai_jobs").select("id, project_id, kind, input, based_on_version").eq("id", jobId).maybeSingle<JobRow>();
@@ -357,6 +397,8 @@ export async function runPlanJob(jobId: string) {
     let text: string;
     let src = "";
     let pictures: Awaited<ReturnType<typeof imageBlocks>> = [];
+    /** 비례도 읽기: the picture read */
+    let lineup = "";
     /** 연기 설계: a request per sequence */
     let parts: { part: ActingPart; text: string }[] = [];
     /** the script the team gave (the manuscript, or a long episode brief): a written script is held to it */
@@ -373,8 +415,17 @@ export async function runPlanJob(jobId: string) {
         const eps = (await Promise.all(slots.map(async (e, i) => ({ number: i + 1, data: e.projectId ? readEpisode(await currentData(e.projectId)).data : null })))).filter((e): e is { number: number; data: EpisodeData } => Boolean(e.data));
         text = kind === "sx_looks" ? looksRequest(read.data, eps, Boolean(src.trim()), job.input ?? {}) : assetsRequest(read.data, eps, job.input ?? {});
       } else text = seriesRequest(kind, read.data, src, job.input ?? {});
+      if (kind === "sx_lineup") {
+        const pics = lineupPictures(read.data);
+        lineup = read.data.sizes.lineupAssetId;
+        // who is who is read from the pictures; the manuscript would only make it slower
+        src = "";
+        const [row, people] = await Promise.all([imageBlocks(pics.row), imageBlocks(pics.people, 512)]);
+        if (!row.length) throw new Error("올린 비례도를 읽지 못했습니다. JPG·PNG·WebP 그림으로 다시 올려 보세요.");
+        pictures = [...row, ...people];
+      }
       const pics = seriesPictures(kind, read.data, job.input ?? {});
-      pictures = await imageBlocks(pics.items, pics.side);
+      if (pics.items.length) pictures = await imageBlocks(pics.items, pics.side);
       if (pics.items.length && !pictures.length) throw new Error("참고 그림을 읽지 못했습니다. 그림 파일(JPG·PNG·WebP)인지 확인하고 다시 올려 보세요.");
     } else if (what === "episode") {
       const read = readEpisode(ver?.data);
@@ -456,6 +507,11 @@ export async function runPlanJob(jobId: string) {
       } catch (e) {
         console.error(aiErrorLog(job.kind, e)); // the first answer stands
       }
+    }
+    if (lineup) {
+      const o = result.output as PlanOut<"sx_lineup">;
+      if (!o.figures.length) throw new Error("비례도에서 이 작품의 캐릭터를 찾지 못했습니다. 아래에서 한 명씩 직접 표시해 주세요.");
+      result = { ...result, output: { ...(await closeIn(lineup, o)), assetId: lineup } as typeof result.output };
     }
     const u = result.usage;
     console.info(`[ai] ${kind} (${u.model}): input ${u.input} (cache read ${u.cacheRead}, cache write ${u.cacheWrite}), output ${u.output}`);

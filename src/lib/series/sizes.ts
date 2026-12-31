@@ -95,6 +95,27 @@ export function measureLineup(sizes: Sizes, refKey: string): Sizes {
   };
 }
 
+/** One figure found on the line-up: whose, where, and the height written beside it (0 = none written). */
+export type Found = { key: string; box: CropBox; cm: number };
+/**
+ * The line-up read by the AI, put in: everyone found takes the figure and the height from the picture. Heights written
+ * on it count first; otherwise they are measured against `base`, at the height it already has (or the AI's guess).
+ */
+export function takeLineup(sizes: Sizes, assetId: string, found: Found[], base: { key: string; cm: number }): Sizes {
+  const list = found.filter((f, i) => f.box[3] > 0 && found.findIndex((g) => g.key === f.key) === i);
+  const written = list.filter((f) => f.cm > 0).map((f) => f.cm / f.box[3]).sort((a, b) => a - b);
+  const from = list.find((f) => f.key === base.key);
+  const known = from ?? list.find((f) => sizes.of[f.key]?.cm);
+  const cm = known ? sizes.of[known.key]?.cm || (known === from ? base.cm : 0) : 0;
+  const scale = written.length ? written[written.length >> 1] : known ? cm / known.box[3] : 0;
+  const of = { ...sizes.of };
+  for (const f of list) {
+    const v = f.cm > 0 ? f.cm : f.box[3] * scale;
+    of[f.key] = { cm: v > 0 ? Math.max(1, Math.min(MAX_CM, Math.round(v))) : of[f.key]?.cm ?? 0, assetId, box: f.box };
+  }
+  return { ...sizes, of };
+}
+
 export const setSize = (d: SeriesData, key: string, p: Partial<Size>): SeriesData => ({ ...d, sizes: { ...d.sizes, of: { ...d.sizes.of, [key]: { ...(d.sizes.of[key] ?? NONE), ...p } } } });
 
 /** Chart lines: a round step that gives about four to nine lines. */
@@ -106,16 +127,19 @@ export function gridStep(maxCm: number) {
 // ───────────────────────── cutting a figure out of its picture ─────────────────────────
 
 /** The commonest colour along the edge of the picture: what a sheet's blank background looks like. */
-function edgeColor(px: Uint8ClampedArray, w: number, h: number): [number, number, number] {
+export function edgeColor(px: Uint8ClampedArray, w: number, h: number): [number, number, number] {
   const count = new Map<number, [number, number, number, number]>();
   const see = (x: number, y: number) => {
     const i = (y * w + x) * 4;
+    // a see-through edge has no colour of its own
+    if (px[i + 3] < 16) return;
     const k = ((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4);
     const c = count.get(k) ?? [0, 0, 0, 0];
     count.set(k, [c[0] + 1, c[1] + px[i], c[2] + px[i + 1], c[3] + px[i + 2]]);
   };
   for (let x = 0; x < w; x++) (see(x, 0), see(x, h - 1));
   for (let y = 0; y < h; y++) (see(0, y), see(w - 1, y));
+  if (!count.size) return [-999, -999, -999];
   const best = [...count.values()].reduce((a, b) => (b[0] > a[0] ? b : a));
   return [best[1] / best[0], best[2] / best[0], best[3] / best[0]];
 }

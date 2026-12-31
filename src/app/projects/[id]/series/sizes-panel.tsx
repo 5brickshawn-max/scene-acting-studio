@@ -1,10 +1,11 @@
 "use client";
 /**
- * 크기 비교표 (캐릭터 단계의 맨 아래): everyone standing side by side on one scale. A height is typed, dragged on the
- * chart, proposed by the AI, or measured from a line-up the team uploads. Nothing here re-opens an approval.
+ * 크기 비교표 (캐릭터 단계의 맨 아래): everyone standing side by side on one scale. A line-up the team uploads is read
+ * by the AI first (who stands where, how tall); then a height is typed, dragged on the chart, or measured again. Nothing here re-opens an approval.
  */
 import { useEffect, useRef, useState } from "react";
 import type { SeriesData } from "@/lib/series/model";
+import { LineupResult, namedSize } from "@/lib/series/jobs";
 import { MAX_CM, drawable, gridStep, measureLineup, setSize, sizeItems, type CropBox, type SizeItem } from "@/lib/series/sizes";
 import { UploadPicture } from "./assets-panel";
 import { cutout, trimBox } from "./lineup";
@@ -137,8 +138,10 @@ function CmInput({ item, onCm, disabled }: { item: SizeItem; onCm: (cm: number) 
 }
 
 /** 전신 고르기: a picture with the figures' boxes; drag a new one from head to feet. */
-function BoxPicker({ assetId, boxes, active, tight, onBox }: { assetId: string; boxes: SizeItem[]; active: SizeItem; /** close in on the figure after drawing */ tight: boolean; onBox: (box: CropBox) => void }) {
-  const { assets, canEdit } = usePlan();
+function BoxPicker({ assetId, boxes, active, tight, onBox }: { assetId: string; boxes: SizeItem[]; active?: SizeItem; /** close in on the figure after drawing */ tight: boolean; onBox: (box: CropBox) => void }) {
+  const { assets, canEdit: mayEdit } = usePlan();
+  // nobody chosen: the picture is only shown
+  const canEdit = mayEdit && Boolean(active);
   const a = assets.get(assetId);
   const ref = useRef<HTMLDivElement>(null);
   const [from, setFrom] = useState<[number, number] | null>(null);
@@ -187,8 +190,8 @@ function BoxPicker({ assetId, boxes, active, tight, onBox }: { assetId: string; 
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={a.previewUrl || a.url} alt="전신을 고를 그림" draggable={false} className="block max-w-full max-h-[60vh] rounded-lg border border-line" />
         {boxes.map((i) => (
-          <span key={i.key} className={`absolute border-2 pointer-events-none ${i.key === active.key ? "border-accent" : "border-[#2f6fd0]/60"}`} style={{ left: pct(i.box[0]), top: pct(i.box[1]), width: pct(i.box[2]), height: pct(i.box[3]) }}>
-            <span className={`absolute left-0 top-0 px-1 text-[12px] text-white ${i.key === active.key ? "bg-accent" : "bg-[#2f6fd0]/80"}`}>{i.name}</span>
+          <span key={i.key} className={`absolute border-2 pointer-events-none ${i.key === active?.key ? "border-accent" : "border-[#2f6fd0]/60"}`} style={{ left: pct(i.box[0]), top: pct(i.box[1]), width: pct(i.box[2]), height: pct(i.box[3]) }}>
+            <span className={`absolute left-0 top-0 px-1 text-[12px] text-white ${i.key === active?.key ? "bg-accent" : "bg-[#2f6fd0]/80"}`}>{i.name}</span>
           </span>
         ))}
         {live && <span className="absolute border-2 border-dashed border-accent bg-accent/10 pointer-events-none" style={{ left: pct(live[0]), top: pct(live[1]), width: pct(live[2]), height: pct(live[3]) }} />}
@@ -203,7 +206,7 @@ function BoxPicker({ assetId, boxes, active, tight, onBox }: { assetId: string; 
 }
 
 export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: string }) {
-  const { canEdit, assets } = usePlan();
+  const { canEdit, assets, ask, jobs } = usePlan();
   const d = doc.data;
   const set = (fn: (x: SeriesData) => SeriesData) => doc.edit("settings", fn);
   const items = sizeItems(d);
@@ -211,6 +214,16 @@ export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: st
   const [source, setSource] = useState("");
   const picker = useRef<HTMLDivElement>(null);
   const lineup = d.sizes.lineupAssetId;
+  /** who is being marked by hand on the line-up */
+  const [marking, setMarking] = useState("");
+  // a line-up just uploaded is read by the AI, once the document points at it
+  const [fresh, setFresh] = useState("");
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    if (!fresh || fresh !== lineup) return;
+    setFresh("");
+    void ask("sx_lineup").then((id) => setRefused(!id));
+  }, [fresh, lineup, ask]);
   if (!items.length) return null;
 
   const item = items.find((i) => i.key === openKey);
@@ -230,6 +243,12 @@ export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: st
   const noFigure = items.filter((i) => i.cm > 0 && !i.assetId).length;
   const onLineup = items.filter((i) => lineup && i.assetId === lineup);
   const refs = onLineup.filter((i) => i.cm > 0);
+  const marked = items.find((i) => i.key === marking);
+  const job = jobs.jobs.find((j) => j.kind === "sx_lineup" && j.status === "done");
+  const parsed = LineupResult.safeParse(job?.output);
+  const read = parsed.success && parsed.data.assetId === lineup ? parsed.data : null;
+  const baseItem = read && items.find((i) => i.key === namedSize(d, read.base));
+  const missing = items.filter((i) => i.assetId !== lineup);
 
   return (
     <section className="card p-4 space-y-4" aria-label="크기 비교표">
@@ -241,6 +260,80 @@ export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: st
           </p>
         </div>
         <AiButton kind="sx_heights" label={without ? `AI로 빈 키 채우기 (${without})` : "키가 모두 있음"} disabled={!without} small />
+      </div>
+
+      <div className="rounded-lg border border-line p-3 space-y-3 bg-[#fafbf7]">
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="font-bold flex-1 min-w-[180px]">비례 참조 그림</h4>
+          {canEdit && (
+            <UploadPicture
+              label={lineup ? "다른 그림으로 바꾸기" : "비례 참조 그림 올리기"}
+              onDone={(id) => {
+                setMarking("");
+                setRefused(false);
+                set((x) => ({ ...x, sizes: { ...x.sizes, lineupAssetId: id } }));
+                setFresh(id);
+              }}
+            />
+          )}
+          {canEdit && lineup && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                if (onLineup.length && !window.confirm(`이 그림에서 고른 전신 ${onLineup.length}개도 함께 빠집니다(키는 남습니다). 계속할까요?`)) return;
+                setMarking("");
+                set((x) => ({ ...x, sizes: { lineupAssetId: "", of: Object.fromEntries(Object.entries(x.sizes.of).map(([k, v]) => [k, v.assetId === lineup ? { ...v, assetId: "", box: [0, 0, 1, 1] as CropBox } : v])) } }));
+              }}
+            >
+              지우기
+            </button>
+          )}
+        </div>
+        <p className="field-help">인물이 같은 축척으로 나란히 선 그림을 올리면 AI가 누가 누구인지 찾아 전신과 키를 한 번에 채웁니다. 이미 적은 키와 고른 전신도 이 그림의 것으로 바뀝니다(이전 내용은 버전 기록에 남습니다). 그다음 아래에서 직접 고치세요.</p>
+        {lineup && (
+          <>
+            <BoxPicker key={`${lineup}-${marking}`} assetId={lineup} active={marked} tight={false} boxes={onLineup} onBox={(box) => marked && set((x) => setSize(x, marked.key, { assetId: lineup, box }))} />
+            {marked && <p className="text-sm font-semibold text-accent" role="status">{marked.name}: 그림에서 머리끝부터 발끝까지 끌어서 두르세요.</p>}
+            <AiButton
+              kind="sx_lineup"
+              label={onLineup.length ? "자동으로 다시 맞추기" : "자동으로 전신·키 맞추기"}
+              small
+              confirm={onLineup.length ? "이 그림에서 찾은 인물의 전신과 키를 자동으로 찾은 것으로 다시 바꿉니다. 직접 고친 것도 바뀝니다. 계속할까요?" : undefined}
+            />
+            {refused && <p className="notice notice-error" role="alert">{jobs.requestError ?? "자동으로 맞추지 못했습니다. 위 버튼을 눌러 다시 시도하세요."}</p>}
+            {onLineup.length > 0 && read && (
+              <p className="text-[13px] text-muted">
+                {read.figures.some((f) => f.writtenCm > 0) ? "키는 그림에 적힌 숫자를 따랐습니다." : baseItem ? `‘${baseItem.name}’의 키를 기준으로 그림의 비율대로 계산했습니다. 기준은 아래에서 바꿀 수 있습니다.` : ""}
+                {missing.length > 0 && ` 이 그림에서 찾지 못한 대상: ${missing.map((i) => i.name).join(", ")}.`}
+              </p>
+            )}
+            {onLineup.length > 1 && canEdit && (
+              refs.length ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm">기준을 골라 {onLineup.length}명의 키 다시 계산:</span>
+                  {refs.map((i) => (
+                    <button key={i.key} type="button" className="btn btn-sm" onClick={() => set((x) => ({ ...x, sizes: measureLineup(x.sizes, i.key) }))}>{i.name} {i.cm}cm 기준</button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-warn">표시한 인물 가운데 한 명의 키를 아래에 적으면 나머지를 계산할 수 있습니다.</p>
+              )
+            )}
+            {canEdit && (
+              <details>
+                <summary className="cursor-pointer text-sm font-semibold">직접 표시하기 · 고치기</summary>
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  {items.map((i) => (
+                    <button key={i.key} type="button" aria-pressed={i.key === marking} className={`btn btn-sm ${i.key === marking ? "btn-primary" : ""}`} onClick={() => setMarking(i.key === marking ? "" : i.key)}>
+                      {i.assetId === lineup ? "✓ " : ""}{i.name}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
+          </>
+        )}
       </div>
 
       <Chart items={items} onCm={cm} onPick={(k) => open(k)} canEdit={canEdit} />
@@ -291,53 +384,11 @@ export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: st
               />
             </>
           ) : (
-            <p className="text-muted">아직 그림이 없습니다. 이 캐릭터의 기준 그림이나 시트를 만들거나 올리고, 또는 아래에 비례도를 올리세요.</p>
+            <p className="text-muted">아직 그림이 없습니다. 이 캐릭터의 기준 그림이나 시트를 만들거나 올리고, 또는 위에 비례 참조 그림을 올리세요.</p>
           )}
         </div>
       )}
 
-      <div className="rounded-lg border border-line p-3 space-y-2 bg-[#fafbf7]">
-        <div className="flex flex-wrap items-center gap-2">
-          <h4 className="font-bold flex-1 min-w-[180px]">만들어 둔 비례도 올리기</h4>
-          {canEdit && <UploadPicture label={lineup ? "비례도 바꾸기" : "비례도 올리기"} onDone={(id) => set((x) => ({ ...x, sizes: { ...x.sizes, lineupAssetId: id } }))} />}
-          {canEdit && lineup && (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                if (onLineup.length && !window.confirm(`이 비례도에서 고른 전신 ${onLineup.length}개도 함께 빠집니다(키는 남습니다). 계속할까요?`)) return;
-                set((x) => ({ ...x, sizes: { lineupAssetId: "", of: Object.fromEntries(Object.entries(x.sizes.of).map(([k, v]) => [k, v.assetId === lineup ? { ...v, assetId: "", box: [0, 0, 1, 1] as CropBox } : v])) } }));
-              }}
-            >
-              지우기
-            </button>
-          )}
-        </div>
-        <p className="field-help">인물이 같은 축척으로 나란히 선 그림을 올리고 한 명씩 표시하면, 한 사람의 키를 기준으로 나머지 키를 계산하고 전신도 거기서 잘라 씁니다.</p>
-        {lineup && (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              {items.map((i) => (
-                <button key={i.key} type="button" className={`btn btn-sm ${i.assetId === lineup ? "" : "btn-dark"}`} onClick={() => open(i.key, lineup)}>
-                  {i.assetId === lineup ? "✓ " : ""}{i.name} 표시하기
-                </button>
-              ))}
-            </div>
-            {onLineup.length > 1 && canEdit && (
-              refs.length ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm">기준을 골라 표시한 {onLineup.length}명의 키 계산:</span>
-                  {refs.map((i) => (
-                    <button key={i.key} type="button" className="btn btn-sm" onClick={() => set((x) => ({ ...x, sizes: measureLineup(x.sizes, i.key) }))}>{i.name} {i.cm}cm 기준</button>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[13px] text-warn">표시한 인물 가운데 한 명의 키를 위에 적으면 나머지를 계산할 수 있습니다.</p>
-              )
-            )}
-          </>
-        )}
-      </div>
       {items.filter(drawable).length >= 2 && <p className="text-[13px] text-muted">준비된 대상 {items.filter(drawable).length}개. 영상 생성 단계에서 끄고 켤 수 있습니다.</p>}
     </section>
   );

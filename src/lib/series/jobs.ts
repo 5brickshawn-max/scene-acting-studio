@@ -29,9 +29,9 @@ import {
   type Shot,
 } from "./model";
 import { BODY_KEYS, FigSchema, POSES, PROP_KEYS, PropSchema, SHOT_ANGLES, SHOT_MOVES, SHOT_SIZES, actorsOf, aspectOf, nearestLens, planCam, type Dummies, type Fig } from "./board";
-import { MAX_CM, heightOf, setSize, sizeKey } from "./sizes";
+import { MAX_CM, heightOf, setSize, sizeKey, takeLineup, type CropBox } from "./sizes";
 
-export const SERIES_JOBS = ["sx_heights", "sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets", "sx_looks"] as const;
+export const SERIES_JOBS = ["sx_heights", "sx_lineup", "sx_ideas", "sx_scenario", "sx_loglines", "sx_world", "sx_plan", "sx_characters", "sx_style", "sx_world_look", "sx_char_look", "sx_assets", "sx_looks"] as const;
 export const EPISODE_JOBS = ["ep_scenes", "ep_script", "ep_shots", "ep_acting", "ep_review"] as const;
 export const PLAN_JOBS = [...SERIES_JOBS, ...EPISODE_JOBS] as const;
 export type PlanJob = (typeof PLAN_JOBS)[number];
@@ -50,6 +50,7 @@ export const PLAN_JOB_LABEL: Record<PlanJob, string> = {
   sx_assets: "애셋 뽑기",
   sx_looks: "의상·변신 뽑기",
   sx_heights: "키 제안",
+  sx_lineup: "비례도 읽기",
   ep_scenes: "씬 구성 만들기",
   ep_script: "대본 쓰기",
   ep_shots: "쇼트 분할",
@@ -182,6 +183,26 @@ export const PLAN_OUT = {
       }),
     ),
   }),
+  sx_lineup: z.object({
+    figures: z.array(
+      z.object({
+        character: z.string().describe("이 자리에 선 캐릭터의 이름 (대상 목록의 이름 그대로)"),
+        form: z.string().describe("변신 형태면 그 형태의 이름(목록 그대로), 원래 모습이면 빈 문자열"),
+        left: z.number().describe("비례도에서 이 인물의 왼쪽 끝, 그림 너비를 1000으로 본 위치"),
+        top: z.number().describe("머리끝, 그림 높이를 1000으로 본 위치 (이름표나 숫자는 빼고 몸만)"),
+        right: z.number().describe("오른쪽 끝, 너비를 1000으로"),
+        bottom: z.number().describe("발끝, 높이를 1000으로 (이름표나 숫자는 빼고 몸만)"),
+        writtenCm: z.number().describe("이 인물의 키가 그림에 숫자로 적혀 있으면 cm로 바꾼 값, 적혀 있지 않으면 0. 눈금으로 짐작한 값은 쓰지 않음"),
+      }),
+    ),
+    base: z
+      .object({
+        character: z.string().describe("키를 재는 기준으로 삼을 인물 (figures에 있는 이름)"),
+        form: z.string().describe("그 인물의 변신 형태 이름, 원래 모습이면 빈 문자열"),
+        cm: z.number().describe("그 인물의 키(cm)"),
+      })
+      .describe("키를 가장 믿을 수 있는 인물 하나: 똑바로 선 어른이 있으면 어른, 없으면 똑바로 선 사람"),
+  }),
   sx_assets: z.object({
     items: z.array(
       z.object({
@@ -295,6 +316,17 @@ export const PLAN_OUT = {
   }),
 } satisfies Record<PlanJob, z.ZodType>;
 export type PlanOut<K extends PlanJob> = z.infer<(typeof PLAN_OUT)[K]>;
+
+/** 비례도 읽기, as stored on the job: the AI's answer with the boxes closed in, and the picture it is about. */
+export const LineupResult = PLAN_OUT.sx_lineup.extend({ assetId: z.string() });
+const sizeName = (v: string) => v.replace(/[\s‘’'"“”]+/g, "").toLowerCase();
+/** The size key of a character (and form) called by name, or undefined. */
+export function namedSize(d: SeriesData, n: { character: string; form: string }): string | undefined {
+  const c = d.characters.find((k) => k.name.trim() && sizeName(k.name) === sizeName(n.character));
+  if (!c || !n.form.trim()) return c && sizeKey(c.id);
+  const form = c.looks.find((l) => l.kind === "form" && sizeName(l.name) === sizeName(n.form));
+  return form && sizeKey(c.id, form.id);
+}
 
 const clip = (v: string, max: number) => v.trim().slice(0, max);
 const idea = (o: z.infer<typeof IdeaOut>) => ({ id: newId(), title: clip(o.title, 200), pitch: clip(o.pitch, 1200), hook: clip(o.hook, 600), target: clip(o.target, 300), tags: o.tags.slice(0, 8).map((t) => clip(t, 40)) });
@@ -427,15 +459,24 @@ export function applySeriesJob(d: SeriesData, kind: PlanJob, output: unknown, in
     }
     case "sx_heights": {
       const o = PLAN_OUT.sx_heights.parse(output);
-      const norm = (v: string) => v.replace(/[\s‘’'"“”]+/g, "").toLowerCase();
       // a height the team already set stays
       return o.heights.reduce((x, h) => {
-        const c = x.characters.find((k) => k.name.trim() && norm(k.name) === norm(h.character));
-        const form = c && h.form.trim() ? c.looks.find((l) => l.kind === "form" && norm(l.name) === norm(h.form)) : undefined;
-        if (!c || (h.form.trim() && !form) || !(h.cm > 0)) return x;
-        const key = sizeKey(c.id, form?.id);
+        const key = namedSize(x, h);
+        if (!key || !(h.cm > 0)) return x;
         return x.sizes.of[key]?.cm ? x : setSize(x, key, { cm: Math.max(1, Math.min(MAX_CM, Math.round(h.cm))) });
       }, d);
+    }
+    case "sx_lineup": {
+      const o = LineupResult.parse(output);
+      // the team put up another picture meanwhile: this answer is about the old one
+      if (!o.assetId || d.sizes.lineupAssetId !== o.assetId) return d;
+      const key = (n: { character: string; form: string }) => namedSize(d, n) ?? "";
+      const found = o.figures.map((f) => {
+        const part = (v: number) => Math.max(0, Math.min(1, v / 1000));
+        const box: CropBox = [part(f.left), part(f.top), Math.max(0, part(f.right) - part(f.left)), Math.max(0, part(f.bottom) - part(f.top))];
+        return { key: key(f), box, cm: Math.max(0, f.writtenCm) };
+      });
+      return { ...d, sizes: takeLineup(d.sizes, o.assetId, found.filter((f) => f.key), { key: key(o.base), cm: Math.max(0, o.base.cm) }) };
     }
     case "sx_assets": {
       const o = PLAN_OUT.sx_assets.parse(output);
