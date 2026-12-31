@@ -13,7 +13,7 @@ import { drawable, heightOf, sizeItems } from "@/lib/series/sizes";
 import { captureFrames } from "./reel";
 import { uploadLineup } from "./lineup";
 import { IMAGE_MODELS, VIDEO_MODELS } from "@/lib/higgsfield/models";
-import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, seriesVideoChoice, seriesResolutions, keyRequest, videoRequest, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
+import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, seriesVideoChoice, takesVoices, seriesResolutions, keyRequest, videoRequest, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
 import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
@@ -78,7 +78,7 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
             시퀀스 {total}개 중 <b className="text-ink">{picked.length}개</b> 채택{running ? ` · 만드는 중 ${running}개` : ""}. 참고 그림은 {vm.label}에 {MAX_VIDEO_REFS[model]}장까지 보냅니다. 대사와 효과음은 영상과 함께 만들어집니다(배경 음악 없음).
           </p>
         </div>
-        {model === "happy_wan" && (
+        {takesVoices(model) && (
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={d.videoVoices} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, videoVoices: e.target.checked }))} />
             <span>

@@ -94,10 +94,14 @@ describe("영상 생성: what is sent for a sequence", () => {
     expect(clipSeconds(VIDEO_MODELS.kling4_0, 12)).toBe(12);
     expect(seriesResolutions(VIDEO_MODELS.seedance_2_5).map((r) => r.key)).not.toContain("draft");
     // the four choices; Happy Wan 720p unless the team picked another, also for an episode set to a model no longer offered
-    expect(SERIES_VIDEO_MODELS.flatMap((k) => seriesResolutions(VIDEO_MODELS[k]).map((r) => `${k} ${r.key}`))).toEqual(["happy_wan 720p", "happy_wan 1080p", "kling4_0 720p", "kling4_0 1080p"]);
+    expect(SERIES_VIDEO_MODELS.flatMap((k) => seriesResolutions(VIDEO_MODELS[k]).map((r) => `${k} ${r.key}`))).toEqual(["happy_wan 720p", "happy_wan 1080p", "kling4_0 720p", "kling4_0 1080p", "magi_2_5 1080p"]);
     expect(seriesVideoChoice({ videoModel: "", videoRes: "" })).toEqual({ model: "happy_wan", resolution: "720p" });
     expect(seriesVideoChoice({ videoModel: "seedance_2_5", videoRes: "1080p" })).toEqual({ model: "happy_wan", resolution: "720p" });
     expect(seriesVideoChoice({ videoModel: "kling4_0", videoRes: "1080p" })).toEqual({ model: "kling4_0", resolution: "1080p" });
+    const magi = episodeVideoPlan({ ...spec, model: "magi_2_5", resolution: "1080p" }, series, { ...ep, videoVoices: true }).items[0];
+    expect(magi.params).toMatchObject({ model: "magi_2_5", mode: "omni_reference", resolution: "1080p", duration: 11 });
+    expect(magi.medias.map((m) => m.role)).toEqual(["image_references", "image_references", "image_references", "image_references", "audio_references"]);
+    expect(() => episodeVideoPlan({ ...spec, model: "magi_2_5" }, series, ep)).toThrow("해상도");
     expect(() => episodeVideoPlan({ ...spec, model: "seedance_2_5" }, series, ep)).toThrow("지원하지 않는 영상 모델");
     expect(seriesResolution(VIDEO_MODELS.kling4_0, "")).toBe("720p");
     expect(seriesResolution(VIDEO_MODELS.kling4_0, "1080p")).toBe("1080p");

@@ -25,7 +25,7 @@ export const IMAGE_MODELS: Record<ImageModelKey, { label: string; params: Record
   },
 };
 
-export type VideoModelKey = "happy_wan" | "kling4_0" | "seedance_2_5" | "gemini_omni_flash_1_2" | "minimax_h3";
+export type VideoModelKey = "happy_wan" | "magi_2_5" | "kling4_0" | "seedance_2_5" | "gemini_omni_flash_1_2" | "minimax_h3";
 
 export type VideoResolution = { key: string; label: string; params: Record<string, unknown> };
 
@@ -113,6 +113,18 @@ export const VIDEO_MODELS: Record<VideoModelKey, VideoModel> = {
     startRole: "start_image",
     endRole: "end_image",
     note: "최대 45초 · 소리(대사·효과음) 함께 생성 · 참고 그림 50장까지",
+  },
+  magi_2_5: {
+    label: "MAGI-2.5",
+    model: "magi_2_5",
+    minDuration: 4,
+    maxDuration: 30,
+    resolutions: [{ key: "1080p", label: "1080p", params: { resolution: "1080p" } }],
+    withStartFrame: { mode: "omni_reference" },
+    withReferences: { mode: "omni_reference" },
+    startRole: "start_image",
+    endRole: "end_image",
+    note: "최대 30초 · 1080p 고정 · 소리(대사·효과음) 함께 생성",
   },
   minimax_h3: {
     label: "MiniMax H3",
