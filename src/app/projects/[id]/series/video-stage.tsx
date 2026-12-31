@@ -13,7 +13,7 @@ import { drawable, heightOf, sizeItems } from "@/lib/series/sizes";
 import { captureFrames } from "./reel";
 import { uploadLineup } from "./lineup";
 import { IMAGE_MODELS, VIDEO_MODELS } from "@/lib/higgsfield/models";
-import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, seriesResolution, seriesResolutions, seriesVideoModel, keyRequest, videoRequest, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
+import { MAX_VIDEO_BATCH, MAX_VIDEO_REFS, keyMode, SERIES_VIDEO_MODELS, clipSeconds, seriesVideoChoice, seriesResolutions, keyRequest, videoRequest, type SeriesVideoModel } from "@/lib/higgsfield/episode-plan";
 import type { JobView } from "@/lib/types";
 import type { Doc } from "../use-project-doc";
 import { usePlan } from "./shared";
@@ -27,9 +27,8 @@ const inputOf = (j: JobView) => (j.input ?? {}) as { sceneId?: string; seqId?: s
 export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) {
   const { canEdit, jobs } = usePlan();
   const d = doc.data;
-  const model = seriesVideoModel(d.videoModel);
+  const { model, resolution } = seriesVideoChoice(d);
   const vm = VIDEO_MODELS[model];
-  const resolution = seriesResolution(vm, d.videoRes);
   const sizes = useMemo(() => sizeItems(series), [series]);
   const lineups = useLineups(series, d, model);
   const picked = useMemo(() => pickedClips(d), [d]);
@@ -50,19 +49,21 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
       <div className="card p-4 space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <label>
-            <span className="field-label">영상 모델</span>
-            <select className="select" value={model} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, videoModel: e.target.value, videoRes: "" }))}>
-              {SERIES_VIDEO_MODELS.map((k) => (
-                <option key={k} value={k}>{VIDEO_MODELS[k].label}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span className="field-label">해상도</span>
-            <select className="select" value={resolution} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, videoModel: model, videoRes: e.target.value }))}>
-              {seriesResolutions(vm).map((r) => (
-                <option key={r.key} value={r.key}>{r.label}</option>
-              ))}
+            <span className="field-label">영상 모델 · 해상도</span>
+            <select
+              className="select"
+              value={`${model} ${resolution}`}
+              disabled={!canEdit}
+              onChange={(e) => {
+                const [videoModel, videoRes] = e.target.value.split(" ");
+                doc.edit("board", (x) => ({ ...x, videoModel, videoRes }));
+              }}
+            >
+              {SERIES_VIDEO_MODELS.flatMap((k) =>
+                seriesResolutions(VIDEO_MODELS[k]).map((r) => (
+                  <option key={`${k} ${r.key}`} value={`${k} ${r.key}`}>{VIDEO_MODELS[k].label} · {r.label}</option>
+                )),
+              )}
             </select>
           </label>
           <label>
@@ -77,7 +78,7 @@ export function VideoStage({ doc, series }: { doc: EpDoc; series: SeriesData }) 
             시퀀스 {total}개 중 <b className="text-ink">{picked.length}개</b> 채택{running ? ` · 만드는 중 ${running}개` : ""}. 참고 그림은 {vm.label}에 {MAX_VIDEO_REFS[model]}장까지 보냅니다. 대사와 효과음은 영상과 함께 만들어집니다(배경 음악 없음).
           </p>
         </div>
-        {model === "seedance_2_5" && (
+        {model === "happy_wan" && (
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={d.videoVoices} disabled={!canEdit} onChange={(e) => doc.edit("board", (x) => ({ ...x, videoVoices: e.target.checked }))} />
             <span>

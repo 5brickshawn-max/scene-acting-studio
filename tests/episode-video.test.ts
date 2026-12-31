@@ -3,7 +3,7 @@ import { keyframePrompt, reviewTimes, sequencePrompt, sequencesOf } from "@/lib/
 import { reviewRequest } from "@/lib/series/run";
 import { EpisodeSchema, MAX_KEYS, addKey, addTake, approveEpStage, createEpisode, createSeries, epStageIssues, epStageStatus, parseEpisode, pickedClips, sceneSeqIds, seriesBasis, textMark, type EpisodeData, type SeriesData } from "@/lib/series/model";
 import { PLAN_OUT, applyEpisodeJob, applySeriesJob } from "@/lib/series/jobs";
-import { clipSeconds, episodeVideoPlan, seriesResolution, seriesResolutions } from "@/lib/higgsfield/episode-plan";
+import { clipSeconds, episodeVideoPlan, seriesResolution, seriesVideoChoice, SERIES_VIDEO_MODELS, seriesResolutions } from "@/lib/higgsfield/episode-plan";
 import { VIDEO_MODELS } from "@/lib/higgsfield/models";
 
 function setup(format: "series" | "shorts" = "series"): { series: SeriesData; ep: EpisodeData } {
@@ -46,14 +46,14 @@ describe("영상 생성: what is sent for a sequence", () => {
     const seqs = sequencesOf(sc);
     expect(seqs.map((q) => q.shots.length)).toEqual([3, 2]);
     expect(sceneSeqIds(sc)).toEqual(seqs.map((q) => q.id));
-    const p = episodeVideoPlan({ target: "sx_video", model: "seedance_2_5", resolution: "720p", sceneId: sc.id, seqIds: [seqs[0].id] }, series, ep);
+    const p = episodeVideoPlan({ target: "sx_video", model: "happy_wan", resolution: "720p", sceneId: sc.id, seqIds: [seqs[0].id] }, series, ep);
     expect(p.kind).toBe("hf_sx_video");
     expect(p.tool).toBe("generate_video_batch");
     expect(p.padTo).toBe("16:9");
     expect(p.items).toHaveLength(1);
     const it0 = p.items[0];
     const built = sequencePrompt(series, ep, sc, seqs[0]);
-    expect(it0.params).toMatchObject({ model: "seedance_2_5", mode: "omni_reference", aspect_ratio: "16:9", duration: 11, resolution: "720p", prompt: built.prompt });
+    expect(it0.params).toMatchObject({ model: "happy_wan", mode: "generate", aspect_ratio: "16:9", duration: 11, resolution: "720p", prompt: built.prompt });
     // 10.5 s of shots → an 11 s clip
     expect(it0.medias).toEqual([
       { assetId: "sheet-hana", role: "image_references" },
@@ -81,7 +81,7 @@ describe("영상 생성: what is sent for a sequence", () => {
     const { series, ep } = setup();
     const sc = ep.scenes[0];
     const ids = sceneSeqIds(sc);
-    const spec = { target: "sx_video" as const, model: "seedance_2_5", resolution: "720p", sceneId: sc.id, seqIds: [ids[0]] };
+    const spec = { target: "sx_video" as const, model: "happy_wan", resolution: "720p", sceneId: sc.id, seqIds: [ids[0]] };
     expect(() => episodeVideoPlan({ ...spec, model: "minimax_h3" }, series, ep)).toThrow("지원하지 않는 영상 모델");
     expect(() => episodeVideoPlan({ ...spec, resolution: "draft" }, series, ep)).toThrow("해상도");
     expect(() => episodeVideoPlan({ ...spec, seqIds: ["gone"] }, series, ep)).toThrow("시퀀스가 바뀌었습니다");
@@ -89,10 +89,16 @@ describe("영상 생성: what is sent for a sequence", () => {
     expect(() => episodeVideoPlan({ ...spec, seqIds: ids, count: 4 }, series, ep)).not.toThrow();
     expect(() => episodeVideoPlan({ ...spec, seqIds: [...ids, ...ids.map((x) => x)], count: 4 }, series, ep)).not.toThrow(); // duplicates count once
     // a very short sequence is made at the model's shortest length
-    expect(clipSeconds(VIDEO_MODELS.seedance_2_5, 2)).toBe(4);
+    expect(clipSeconds(VIDEO_MODELS.happy_wan, 1.2)).toBe(2);
     expect(clipSeconds(VIDEO_MODELS.kling4_0, 2)).toBe(3);
     expect(clipSeconds(VIDEO_MODELS.kling4_0, 12)).toBe(12);
     expect(seriesResolutions(VIDEO_MODELS.seedance_2_5).map((r) => r.key)).not.toContain("draft");
+    // the four choices; Happy Wan 720p unless the team picked another, also for an episode set to a model no longer offered
+    expect(SERIES_VIDEO_MODELS.flatMap((k) => seriesResolutions(VIDEO_MODELS[k]).map((r) => `${k} ${r.key}`))).toEqual(["happy_wan 720p", "happy_wan 1080p", "kling4_0 720p", "kling4_0 1080p"]);
+    expect(seriesVideoChoice({ videoModel: "", videoRes: "" })).toEqual({ model: "happy_wan", resolution: "720p" });
+    expect(seriesVideoChoice({ videoModel: "seedance_2_5", videoRes: "1080p" })).toEqual({ model: "happy_wan", resolution: "720p" });
+    expect(seriesVideoChoice({ videoModel: "kling4_0", videoRes: "1080p" })).toEqual({ model: "kling4_0", resolution: "1080p" });
+    expect(() => episodeVideoPlan({ ...spec, model: "seedance_2_5" }, series, ep)).toThrow("지원하지 않는 영상 모델");
     expect(seriesResolution(VIDEO_MODELS.kling4_0, "")).toBe("720p");
     expect(seriesResolution(VIDEO_MODELS.kling4_0, "1080p")).toBe("1080p");
   });
@@ -101,7 +107,7 @@ describe("영상 생성: what is sent for a sequence", () => {
     const { series, ep } = setup();
     const sc = ep.scenes[0];
     const id = sceneSeqIds(sc)[0];
-    const spec = { target: "sx_video" as const, model: "seedance_2_5", resolution: "720p", sceneId: sc.id, seqIds: [id] };
+    const spec = { target: "sx_video" as const, model: "happy_wan", resolution: "720p", sceneId: sc.id, seqIds: [id] };
     const off = episodeVideoPlan(spec, series, ep).items[0];
     expect(off.medias.some((m) => m.role === "audio_references")).toBe(false);
     expect(String(off.params.prompt)).not.toContain("Voice references");
@@ -116,7 +122,7 @@ describe("영상 생성: what is sent for a sequence", () => {
 });
 
 describe("영상 생성: takes and the stage", () => {
-  const take = (assetId: string) => ({ assetId, model: "seedance_2_5", resolution: "720p", seconds: 11, mark: "m", at: "", note: "" });
+  const take = (assetId: string) => ({ assetId, model: "happy_wan", resolution: "720p", seconds: 11, mark: "m", at: "", note: "" });
   it("the first take is picked; later ones wait; the same clip is not added twice", () => {
     const { ep } = setup();
     const sc = ep.scenes[0];
@@ -162,7 +168,7 @@ describe("영상 생성: takes and the stage", () => {
 });
 
 describe("AI 검수: stills of a take against the shot list", () => {
-  const take = (assetId: string) => ({ assetId, model: "seedance_2_5", resolution: "720p", seconds: 11, mark: "m", at: "", note: "" });
+  const take = (assetId: string) => ({ assetId, model: "happy_wan", resolution: "720p", seconds: 11, mark: "m", at: "", note: "" });
   it("stills: two per shot, inside the clip; one per shot when there are many", () => {
     const { ep } = setup();
     const [q1, q2] = sequencesOf(ep.scenes[0]);
@@ -264,7 +270,7 @@ describe("키프레임(선택): the first frame as a picture, then the video fro
     expect(EpisodeSchema.safeParse(d).success).toBe(true);
   });
 
-  it("Seedance takes the keyframe as picture 1 among the references; Kling as the start image alone", () => {
+  it("Happy Wan takes the keyframe as picture 1 among the references; Kling as the start image alone", () => {
     const { series, ep } = setup();
     const sc0 = ep.scenes[0];
     const seq = sequencesOf(sc0)[0];
@@ -275,8 +281,8 @@ describe("키프레임(선택): the first frame as a picture, then the video fro
     expect(ref.refs[0]).toMatchObject({ n: 1, kind: "key", assetId: "key-1" });
     expect(ref.refs).toHaveLength(plain.refs.length + 1);
     expect(ref.prompt).toContain("Image 1");
-    const a = episodeVideoPlan({ target: "sx_video", model: "seedance_2_5", resolution: "720p", sceneId: sc.id, seqIds: [seq.id] }, series, d).items[0];
-    expect(a.params).toMatchObject({ mode: "omni_reference", prompt: ref.prompt });
+    const a = episodeVideoPlan({ target: "sx_video", model: "happy_wan", resolution: "720p", sceneId: sc.id, seqIds: [seq.id] }, series, d).items[0];
+    expect(a.params).toMatchObject({ mode: "generate", prompt: ref.prompt });
     expect(a.medias[0]).toEqual({ assetId: "key-1", role: "image_references" });
     expect(a.medias).toHaveLength(plain.refs.length + 1);
     const b = episodeVideoPlan({ target: "sx_video", model: "kling4_0", resolution: "720p", sceneId: sc.id, seqIds: [seq.id] }, series, d).items[0];

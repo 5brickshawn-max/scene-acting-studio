@@ -25,7 +25,7 @@ export const IMAGE_MODELS: Record<ImageModelKey, { label: string; params: Record
   },
 };
 
-export type VideoModelKey = "kling4_0" | "seedance_2_5" | "gemini_omni_flash_1_2" | "minimax_h3";
+export type VideoModelKey = "happy_wan" | "kling4_0" | "seedance_2_5" | "gemini_omni_flash_1_2" | "minimax_h3";
 
 export type VideoResolution = { key: string; label: string; params: Record<string, unknown> };
 
@@ -97,6 +97,22 @@ export const VIDEO_MODELS: Record<VideoModelKey, VideoModel> = {
     startRole: "start_image",
     endRole: "end_image",
     note: "새 모델 · 시작 프레임만 쓰면 최대 15초, 참고 그림·끝 프레임을 쓰면 최대 10초 · 소리(대사·효과음) 함께 생성",
+  },
+  happy_wan: {
+    label: "Happy Wan",
+    model: "happy_wan",
+    minDuration: 2,
+    maxDuration: 45,
+    resolutions: [
+      { key: "720p", label: "720p", params: { resolution: "720p" } },
+      { key: "1080p", label: "1080p", params: { resolution: "1080p" } },
+    ],
+    // a start or last frame cannot go together with reference pictures
+    withStartFrame: { mode: "generate" },
+    withReferences: { mode: "generate" },
+    startRole: "start_image",
+    endRole: "end_image",
+    note: "최대 45초 · 소리(대사·효과음) 함께 생성 · 참고 그림 50장까지",
   },
   minimax_h3: {
     label: "MiniMax H3",

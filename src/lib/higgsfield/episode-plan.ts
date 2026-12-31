@@ -27,24 +27,29 @@ export type VideoSpec = {
 };
 export const isEpisodeSpec = (spec: { target: string }): spec is EpisodeSpec => spec.target === "sx_video" || spec.target === "sx_key";
 /**
- * How a sequence's keyframe goes to the video model: Seedance takes it as the first reference picture next to the
- * others; Kling takes a start image alone (its other pictures would be read as middle frames).
+ * How a sequence's keyframe goes to the video model: Happy Wan takes it as the first reference picture next to the
+ * others (as a start frame it would refuse them); Kling takes a start image alone (its other pictures would be read as middle frames).
  */
 export const keyMode = (model: string): "ref" | "start" => (model === "kling4_0" ? "start" : "ref");
 
-/** The video models a sequence can be made with: both take reference pictures and a prompt, and speak the lines. */
-export const SERIES_VIDEO_MODELS = ["seedance_2_5", "kling4_0"] as const;
+/** The video models a sequence can be made with: both take reference pictures and a prompt, and speak the lines. The first is the default. */
+export const SERIES_VIDEO_MODELS = ["happy_wan", "kling4_0"] as const;
 export type SeriesVideoModel = (typeof SERIES_VIDEO_MODELS)[number];
-export const DEFAULT_SERIES_VIDEO: SeriesVideoModel = "seedance_2_5";
+export const DEFAULT_SERIES_VIDEO: SeriesVideoModel = "happy_wan";
 /** How many reference pictures each takes. */
-export const MAX_VIDEO_REFS: Record<SeriesVideoModel, number> = { seedance_2_5: 30, kling4_0: 10 };
+export const MAX_VIDEO_REFS: Record<SeriesVideoModel, number> = { happy_wan: 50, kling4_0: 10 };
 export const isSeriesVideoModel = (k: string): k is SeriesVideoModel => (SERIES_VIDEO_MODELS as readonly string[]).includes(k);
 export const seriesVideoModel = (k: string): SeriesVideoModel => (isSeriesVideoModel(k) ? k : DEFAULT_SERIES_VIDEO);
 /** The resolutions offered for a sequence (the draft mode repeats frames and is left out). */
 export const seriesResolutions = (m: VideoModel) => m.resolutions.filter((r) => r.key !== "draft");
 export const seriesResolution = (m: VideoModel, key: string) => (seriesResolutions(m).find((r) => r.key === key) ?? seriesResolutions(m).find((r) => r.key === "720p") ?? seriesResolutions(m)[0]).key;
+/** The model and resolution an episode is set to; one set to a model no longer offered goes to the default, at 720p. */
+export function seriesVideoChoice(ep: Pick<EpisodeData, "videoModel" | "videoRes">) {
+  const model = seriesVideoModel(ep.videoModel);
+  return { model, resolution: seriesResolution(VIDEO_MODELS[model], ep.videoModel === model ? ep.videoRes : "") };
+}
 /** Voice samples go along only to the model that takes audio references, and only when the team turned it on. */
-export const sendsVoices = (ep: EpisodeData, model: string) => ep.videoVoices && model === "seedance_2_5";
+export const sendsVoices = (ep: EpisodeData, model: string) => ep.videoVoices && model === "happy_wan";
 /** One sequence at a time costs real credits: a request makes at most this many clips. */
 export const MAX_VIDEO_BATCH = 8;
 
@@ -117,7 +122,7 @@ export function episodeVideoPlan(spec: EpisodeSpec, series: SeriesData, ep: Epis
       throw new Error(`${code}: 참고 그림이 ${built.refs.length}장입니다. ${vm.label}은(는) ${MAX_VIDEO_REFS[spec.model as SeriesVideoModel]}장까지 받습니다. 시퀀스를 나누거나 쇼트의 소품을 줄이세요.`);
     const duration = clipSeconds(vm, seq.seconds);
     const item = {
-      params: { model: vm.model, prompt: built.prompt, aspect_ratio: aspect, duration, ...res.params, ...(start ? vm.withStartFrame : built.refs.length ? vm.withReferences : spec.model === "seedance_2_5" ? { mode: "t2v" } : { mode: "text-to-video" }) },
+      params: { model: vm.model, prompt: built.prompt, aspect_ratio: aspect, duration, ...res.params, ...(start ? vm.withStartFrame : built.refs.length ? vm.withReferences : spec.model === "kling4_0" ? { mode: "text-to-video" } : { mode: "generate" }) },
       medias: [...built.refs.map((r) => ({ assetId: r.assetId, role: start && r.kind === "key" ? vm.startRole : "image_references" })), ...built.voices.map((v) => ({ assetId: v.assetId, role: "audio_references" }))],
       label: `${ep.number}화 ${code} · ${vm.label} · ${res.label} · ${duration}초`,
       meta: { model: spec.model, resolution: res.key, duration, sceneId: sc.id, seqId: seq.id, code, mark: textMark(built.prompt), prompt: built.prompt, ...(key ? { keyAssetId: sc.clips[seq.id].key } : {}) },

@@ -62,22 +62,22 @@ describe("크기 비교", () => {
     expect(bare.prompt).not.toContain("RELATIVE HEIGHTS");
     let d = put(put(put(series, "하나", 110, "a"), "아빠", 180), "몰리", 25, "c");
     // one figure missing: words only
-    expect(videoRequest(d, ep, sc, seq, "seedance_2_5").chart).toEqual([]);
-    expect(videoRequest(d, ep, sc, seq, "seedance_2_5").built.prompt).toContain("아빠 is the tallest, 180 cm; 하나 is 110 cm, 61% of 아빠's height.");
+    expect(videoRequest(d, ep, sc, seq, "happy_wan").chart).toEqual([]);
+    expect(videoRequest(d, ep, sc, seq, "happy_wan").built.prompt).toContain("아빠 is the tallest, 180 cm; 하나 is 110 cm, 61% of 아빠's height.");
     d = put(d, "아빠", 180, "b");
-    const r = videoRequest(d, ep, sc, seq, "seedance_2_5");
+    const r = videoRequest(d, ep, sc, seq, "happy_wan");
     expect(r.chart.map((i) => i.name)).toEqual(["하나", "아빠"]);
     expect(r.built.refs.at(-1)).toMatchObject({ kind: "size", n: bare.refs.length + 1, assetId: LINEUP_PENDING });
     expect(r.built.prompt).toContain(`Image ${bare.refs.length + 1}: size chart. From left to right: 하나, 아빠`);
     expect(r.built.prompt).not.toContain("몰리");
     // what is sent reads as the preview did
-    const plan = (lineups?: Record<string, string>) => episodeVideoPlan({ target: "sx_video", model: "seedance_2_5", resolution: "720p", sceneId: sc.id, seqIds: [seq.id], lineups }, d, ep).items[0];
+    const plan = (lineups?: Record<string, string>) => episodeVideoPlan({ target: "sx_video", model: "happy_wan", resolution: "720p", sceneId: sc.id, seqIds: [seq.id], lineups }, d, ep).items[0];
     expect(plan({ [seq.id]: "pic" }).params.prompt).toBe(r.built.prompt);
     expect(plan({ [seq.id]: "pic" }).medias.at(-1)).toEqual({ assetId: "pic", role: "image_references" });
     expect(plan().medias).toHaveLength(bare.refs.length);
     // turned off: nothing about sizes
     const off = { ...ep, sendSizes: false };
-    expect(videoRequest(d, off, sc, seq, "seedance_2_5").built.prompt).toBe(bare.prompt);
+    expect(videoRequest(d, off, sc, seq, "happy_wan").built.prompt).toBe(bare.prompt);
   });
 
   it("no room, or a start image alone: the picture stays out, the words go", () => {
