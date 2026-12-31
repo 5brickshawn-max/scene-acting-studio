@@ -294,16 +294,6 @@ export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: st
         {lineup && (
           <>
             <BoxPicker key={`${lineup}-${marking}`} assetId={lineup} active={marked} tight={false} boxes={onLineup} onBox={(box) => marked && set((x) => setSize(x, marked.key, { assetId: lineup, box }))} />
-            {canEdit && (
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="직접 표시하기 · 고치기">
-                <span className="text-sm font-semibold">직접 표시하기 · 고치기</span>
-                {items.map((i) => (
-                  <button key={i.key} type="button" aria-pressed={i.key === marking} className={`btn btn-sm ${i.key === marking ? "btn-primary" : ""}`} onClick={() => setMarking(i.key === marking ? "" : i.key)}>
-                    {i.assetId === lineup ? "✓ " : ""}{i.name}
-                  </button>
-                ))}
-              </div>
-            )}
             {marked && <p className="text-sm font-semibold text-accent" role="status">{marked.name}: 그림에서 머리끝부터 발끝까지 끌어서 두르세요.</p>}
             <AiButton
               kind="sx_lineup"
@@ -329,6 +319,18 @@ export function SizesPanel({ doc, open: firstOpen }: { doc: SeriesDoc; open?: st
               ) : (
                 <p className="text-[13px] text-warn">표시한 인물 가운데 한 명의 키를 아래에 적으면 나머지를 계산할 수 있습니다.</p>
               )
+            )}
+            {canEdit && (
+              <details>
+                <summary className="cursor-pointer text-sm font-semibold">직접 표시하기 · 고치기</summary>
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  {items.map((i) => (
+                    <button key={i.key} type="button" aria-pressed={i.key === marking} className={`btn btn-sm ${i.key === marking ? "btn-primary" : ""}`} onClick={() => setMarking(i.key === marking ? "" : i.key)}>
+                      {i.assetId === lineup ? "✓ " : ""}{i.name}
+                    </button>
+                  ))}
+                </div>
+              </details>
             )}
           </>
         )}
